@@ -1,13 +1,25 @@
 import { createHash } from 'node:crypto'
-import { mkdir, mkdtemp, readdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import {
+	type ClientPatchManifestFile,
 	createClientPatchTargetPath,
-	normalizeClientPatchManifest
+	detectClientPatchListType,
+	findClientPatchTypeEvidence,
+	getClientPatchFileKey,
+	normalizeClientPatchDeleteList,
+	normalizeClientPatchListType,
+	normalizeClientPatchManifest,
+	normalizeClientPatchTypes,
+	selectClientPatchObsoleteCandidates
 } from '../src/core/clientPatches/clientPatches'
-import { clientPatchSourceUrls } from '../src/shared/contracts'
+import {
+	applyLauncherSettingsPatch,
+	normalizeLauncherSettings
+} from '../src/core/settings/launcherSettings'
+import { clientPatchListSourceUrls, clientPatchSourceUrls } from '../src/shared/contracts'
 import {
 	createClientPatchService,
 	type ClientMd5Cache,
@@ -15,7 +27,6 @@ import {
 } from '../src/main/clientPatches/clientPatchService'
 import { createFileClientMd5Cache } from '../src/main/clientPatches/clientMd5Cache'
 import type { SettingsStore } from '../src/main/settings/fileSettingsStore'
-import type { LauncherSettings } from '../src/shared/contracts'
 
 describe('client patches core', () => {
 	it('normalizes Sirus patch manifest response', () => {
@@ -45,15 +56,118 @@ describe('client patches core', () => {
 	})
 
 	it('rejects unsafe client file paths', () => {
-		expect(() =>
-			createClientPatchTargetPath('F:/wow', {
-				fileName: '../evil.mpq',
-				relativePath: '/Data/',
-				size: 1,
-				md5: '6149eaf8791547a8f87454d687a46b29',
-				downloadUrl: 'https://example.test/file'
+		for (const fileName of ['../evil.mpq', 'C:/evil.mpq', 'patch.mpq:stream']) {
+			expect(() =>
+				createClientPatchTargetPath('F:/wow', { fileName, relativePath: '/Data/' })
+			).toThrow('Небезопасный путь файла клиента')
+		}
+	})
+
+	it('normalizes patch list types and hides the test client', () => {
+		expect(normalizeClientPatchListType(' ptr ')).toBe('PTR')
+		expect(normalizeClientPatchListType('P T R')).toBe('')
+		expect(normalizeClientPatchListType(42)).toBe('')
+		expect(
+			normalizeClientPatchTypes({
+				patch_lists: [
+					{ type: 'LIVE', name: '1172', release_at: '2026-11-30T09:31:59.714730' },
+					{ type: 'ptr', name: ' OBT Dragonflight UI12 ' },
+					{ type: 'Test', name: 'Sirus Reborn' },
+					{ type: 'LIVE', name: 'duplicate' },
+					{ type: 'bad type', name: 'invalid' },
+					null
+				]
 			})
-		).toThrow('Небезопасный путь файла клиента')
+		).toEqual([
+			{ type: 'LIVE', name: '1172', releaseAt: '2026-11-30T09:31:59.714730' },
+			{ type: 'PTR', name: 'OBT Dragonflight UI12' }
+		])
+		expect(normalizeClientPatchTypes({ data: [{ type: 'LIVE' }] })).toEqual([
+			{ type: 'LIVE', name: '' }
+		])
+		expect(normalizeClientPatchTypes([{ type: 'PTR', name: 'DF' }])).toEqual([
+			{ type: 'PTR', name: 'DF' }
+		])
+		expect(() => normalizeClientPatchTypes({ patches: [] })).toThrow(
+			'Некорректный список типов клиента'
+		)
+		expect(() => normalizeClientPatchTypes({ patch_lists: [{ type: 'TEST' }] })).toThrow(
+			'Список типов клиента пуст'
+		)
+	})
+
+	it('uses only files that differ between patch types as detection evidence', () => {
+		const manifests = createTypeManifests()
+		const [shared, liveA, liveC] = manifests[0].patches
+		const [, ptrA, ptrC] = manifests[1].patches
+
+		expect(findClientPatchTypeEvidence(manifests).map(getClientPatchFileKey)).toEqual([
+			'data/ruru/patch-ruru-a.mpq',
+			'data/ruru/patch-ruru-c.mpq'
+		])
+		expect(
+			detectClientPatchListType(
+				manifests,
+				sizes([shared, shared.size], [ptrA, ptrA.size], [ptrC, ptrC.size])
+			)
+		).toBe('PTR')
+		expect(
+			detectClientPatchListType(manifests, sizes([liveA, liveA.size], [liveC, liveC.size]))
+		).toBe('LIVE')
+		expect(
+			detectClientPatchListType(manifests, sizes([ptrA, ptrA.size], [liveC, liveC.size]))
+		).toBe('LIVE')
+		expect(detectClientPatchListType(manifests, sizes([shared, shared.size]))).toBe('LIVE')
+		expect(
+			detectClientPatchListType(
+				[
+					{ type: 'PTR', patches: manifests[1].patches },
+					{ type: 'OTHER', patches: manifests[1].patches }
+				],
+				new Map()
+			)
+		).toBe('PTR')
+	})
+
+	it('parses the manifest delete list into safe relative paths', () => {
+		expect(
+			normalizeClientPatchDeleteList({
+				delete: [
+					{ path: 'Data/patch-0.mpq' },
+					{ path: '\\Data\\ruRU\\patch-ruRU-A.mpq' },
+					{ path: '/Data/./patch-1.mpq/' },
+					{ path: 'Data/../../evil.mpq' },
+					{ path: '../evil.mpq' },
+					{ path: 'C:/Windows/evil.dll' },
+					{ path: 'Data/evil.mpq:stream' },
+					{ path: '' },
+					{ path: 42 },
+					'Data/plain.mpq',
+					{ path: 'Data/patch-0.mpq' }
+				]
+			})
+		).toEqual(['Data/patch-0.mpq', 'Data/ruRU/patch-ruRU-A.mpq', 'Data/patch-1.mpq'])
+		expect(normalizeClientPatchDeleteList({ patches: [] })).toEqual([])
+		expect(normalizeClientPatchDeleteList(null)).toEqual([])
+	})
+
+	it('never selects manifest patches or the FPS patch as obsolete candidates', () => {
+		const patches = [
+			createCorePatch('patch-a.mpq', '/Data/', 'live'),
+			createCorePatch('patch-ruRU-a.mpq', '/Data/ruRU/', 'live')
+		]
+		const deletePaths = [
+			'Data/patch-A.mpq',
+			'Data/ruRU/patch-ruRU-A.mpq',
+			'Data/ruRU/patch-ruRU-[.mpq',
+			'data/RURU/PATCH-RURU-[.MPQ',
+			'Data/patch-0.mpq'
+		]
+
+		expect(selectClientPatchObsoleteCandidates(deletePaths, patches)).toEqual([
+			'Data/patch-0.mpq'
+		])
+		expect(selectClientPatchObsoleteCandidates(deletePaths, [])).toEqual([])
 	})
 })
 
@@ -81,7 +195,7 @@ describe('client patch service', () => {
 		}
 
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			fetchJson,
 			async (path) => {
 				const content = path.endsWith('ok.mpq') ? 'ok' : 'bad'
@@ -98,6 +212,7 @@ describe('client patch service', () => {
 		expect(result.ok).toBe(1)
 		expect(result.outdated).toBe(1)
 		expect(result.missing).toBe(1)
+		expect(result.obsolete).toBe(0)
 		expect(result.files.map((file) => file.status)).toEqual(['ok', 'outdated', 'missing'])
 	})
 
@@ -110,17 +225,14 @@ describe('client patch service', () => {
 		const progress: Array<{ phase: string; current: number; total: number; percent: number }> =
 			[]
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			async () => ({
 				patches: [
 					createManifestFile('ok.mpq', '/Data/', 'ok'),
 					createManifestFile('missing.mpq', '/Data/', 'missing')
 				]
 			}),
-			async (path) =>
-				createHash('md5')
-					.update(await readFile(path))
-					.digest('hex'),
+			hashTestFile,
 			async () => undefined,
 			() => root
 		)
@@ -154,12 +266,9 @@ describe('client patch service', () => {
 		})
 
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			fetchJson,
-			async (path) =>
-				createHash('md5')
-					.update(await readFile(path))
-					.digest('hex'),
+			hashTestFile,
 			async (_url, targetPath) => {
 				await writeFile(targetPath, fileContent)
 			},
@@ -168,6 +277,7 @@ describe('client patch service', () => {
 
 		const manifest = await service.list()
 		expect(manifest.total).toBe(1)
+		expect(manifest.patchListType).toBe('LIVE')
 		expect(manifest.files[0].targetPath).toBe(join(wowPath, 'Data', 'patch.mpq'))
 
 		const result = await service.downloadFile({
@@ -189,12 +299,9 @@ describe('client patch service', () => {
 		await writeFile(installedPath, 'installed')
 
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			async () => ({ patches: [createManifestFile('patch.mpq', '/Data/', 'patched')] }),
-			async (path) =>
-				createHash('md5')
-					.update(await readFile(path))
-					.digest('hex'),
+			hashTestFile,
 			async (_url, targetPath) => {
 				await writeFile(targetPath, 'pat')
 				throw new Error('Источник перестал отдавать данные')
@@ -221,7 +328,7 @@ describe('client patch service', () => {
 		let maxActiveHashes = 0
 
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			async () => ({
 				patches: fileNames.map((fileName) =>
 					createManifestFile(fileName, '/Data/', fileName)
@@ -232,9 +339,7 @@ describe('client patch service', () => {
 				maxActiveHashes = Math.max(maxActiveHashes, activeHashes)
 				await new Promise((resolve) => setTimeout(resolve, 5))
 				activeHashes -= 1
-				return createHash('md5')
-					.update(await readFile(path))
-					.digest('hex')
+				return hashTestFile(path)
 			},
 			async () => undefined,
 			() => root
@@ -243,6 +348,7 @@ describe('client patch service', () => {
 		const result = await service.downloadMissing()
 
 		expect(result.total).toBe(0)
+		expect(result.deletedFiles).toEqual([])
 		expect(maxActiveHashes).toBe(1)
 	})
 
@@ -253,7 +359,7 @@ describe('client patch service', () => {
 		const fetchCalls: string[] = []
 
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			async (url) => {
 				fetchCalls.push(url)
 				return {
@@ -267,7 +373,7 @@ describe('client patch service', () => {
 
 		const manifest = await service.list({ sourceUrl: selectedSourceUrl })
 
-		expect(fetchCalls).toEqual([selectedSourceUrl])
+		expect(fetchCalls).toEqual([`${selectedSourceUrl}?type=LIVE`])
 		expect(manifest.sourceUrl).toBe(selectedSourceUrl)
 		expect(manifest.availableSourceUrls).toEqual([...clientPatchSourceUrls])
 	})
@@ -280,10 +386,10 @@ describe('client patch service', () => {
 		const fetchCalls: string[] = []
 
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			async (url) => {
 				fetchCalls.push(url)
-				if (url === selectedSourceUrl) throw new Error('selected source failed')
+				if (url.startsWith(selectedSourceUrl)) throw new Error('selected source failed')
 
 				return {
 					patches: [createManifestFile('patch.mpq', '/Data/', 'patched')]
@@ -296,7 +402,10 @@ describe('client patch service', () => {
 
 		const result = await service.check({ sourceUrl: selectedSourceUrl })
 
-		expect(fetchCalls).toEqual([selectedSourceUrl, fallbackSourceUrl])
+		expect(fetchCalls).toEqual([
+			`${selectedSourceUrl}?type=LIVE`,
+			`${fallbackSourceUrl}?type=LIVE`
+		])
 		expect(result.sourceUrl).toBe(fallbackSourceUrl)
 		expect(result.total).toBe(1)
 		expect(result.missing).toBe(1)
@@ -319,13 +428,11 @@ describe('client patch service', () => {
 		let hashCalls = 0
 
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			fetchJson,
 			async (path) => {
 				hashCalls += 1
-				return createHash('md5')
-					.update(await readFile(path))
-					.digest('hex')
+				return hashTestFile(path)
 			},
 			async () => undefined,
 			() => root,
@@ -359,7 +466,7 @@ describe('client patch service', () => {
 		})
 
 		const service = createClientPatchService(
-			createMemorySettingsStore({ wowPath }),
+			createMemorySettingsStore(wowPath),
 			async () => ({
 				patches: [createManifestFile('large.mpq', '/Data/', 'same')]
 			}),
@@ -417,6 +524,322 @@ describe('client patch service', () => {
 	})
 })
 
+describe('client patch list types', () => {
+	it('requests the manifest of the active client patch type', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-type-'))
+		const wowPath = join(root, 'wow')
+		const fetchCalls: string[] = []
+		const service = createClientPatchService(
+			createMemorySettingsStore(wowPath, 'PTR'),
+			async (url) => {
+				fetchCalls.push(url)
+				return {
+					patch_list_type: 'PTR',
+					patches: [createManifestFile('a.mpq', '/Data/', 'a')]
+				}
+			},
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const result = await service.check()
+
+		expect(fetchCalls).toEqual([`${clientPatchSourceUrls[0]}?type=PTR`])
+		expect(result.patchListType).toBe('PTR')
+	})
+
+	it('skips a manifest source that answers with another patch list type', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-type-mismatch-'))
+		const service = createClientPatchService(
+			createMemorySettingsStore(join(root, 'wow'), 'PTR'),
+			async (url) => ({
+				patch_list_type: url.startsWith(clientPatchSourceUrls[0]) ? 'OLD' : 'PTR',
+				patches: [createManifestFile('a.mpq', '/Data/', 'a')]
+			}),
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const manifest = await service.list()
+
+		expect(manifest.sourceUrl).toBe(clientPatchSourceUrls[1])
+		expect(manifest.patchListType).toBe('PTR')
+	})
+
+	it('detects and persists an undetermined patch type before loading the manifest', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-type-detect-'))
+		const wowPath = join(root, 'wow')
+		await mkdir(join(wowPath, 'Data', 'ruRU'), { recursive: true })
+		await writeFile(join(wowPath, 'Data', 'ruRU', 'patch-ruRU-a.mpq'), 'dragonflight-a')
+		await writeFile(join(wowPath, 'Data', 'ruRU', 'patch-ruRU-c.mpq'), 'dragonflight-c')
+		const store = createMemorySettingsStore(wowPath, '')
+		const fetchCalls: string[] = []
+		const service = createClientPatchService(
+			store,
+			createTypeFetchJson(fetchCalls),
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const result = await service.check()
+
+		expect(result.patchListType).toBe('PTR')
+		expect((await store.get()).clients[0].patchListType).toBe('PTR')
+		expect(fetchCalls).toEqual([
+			clientPatchListSourceUrls[0],
+			`${clientPatchSourceUrls[0]}?type=LIVE`,
+			`${clientPatchSourceUrls[0]}?type=PTR`,
+			`${clientPatchSourceUrls[0]}?type=PTR`
+		])
+	})
+
+	it('uses LIVE without persisting it when the patch type cannot be detected', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-type-detect-fail-'))
+		const store = createMemorySettingsStore(join(root, 'wow'), '')
+		const service = createClientPatchService(
+			store,
+			async (url) => {
+				if (url.includes('type=PTR') || url.includes('/list')) throw new Error('offline')
+				return createTypeManifest('LIVE')
+			},
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const manifest = await service.list()
+
+		expect(manifest.patchListType).toBe('LIVE')
+		expect((await store.get()).clients[0].patchListType).toBe('')
+		await expect(service.detectPatchListTypeForPath(join(root, 'wow'))).resolves.toBe('')
+	})
+
+	it('keeps the patch type undetermined while the client folder is unavailable', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-type-unavailable-'))
+		const store = createMemorySettingsStore(join(root, 'unplugged'), '')
+		const service = createClientPatchService(
+			store,
+			createTypeFetchJson([]),
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const manifest = await service.list()
+
+		expect(manifest.patchListType).toBe('LIVE')
+		expect((await store.get()).clients[0].patchListType).toBe('')
+		await expect(service.detectPatchType({ clientId: 'main' })).rejects.toThrow(
+			'Не удалось определить тип клиента'
+		)
+		expect((await store.get()).clients[0].patchListType).toBe('')
+	})
+
+	it('lists patch types with host fallback and a static fallback list', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-type-list-'))
+		const listCalls: string[] = []
+		const service = createClientPatchService(
+			createMemorySettingsStore(join(root, 'wow')),
+			async (url) => {
+				listCalls.push(url)
+				if (url === clientPatchListSourceUrls[0]) throw new Error('offline')
+				return {
+					patch_lists: [
+						{ type: 'LIVE', name: '1172', release_at: '2026-11-30T09:31:59.714730' },
+						{ type: 'TEST', name: 'Sirus Reborn' }
+					]
+				}
+			},
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const result = await service.listPatchTypes()
+		expect(listCalls).toEqual(clientPatchListSourceUrls.slice(0, 2))
+		expect(result.sourceUrl).toBe(clientPatchListSourceUrls[1])
+		expect(result.types).toEqual([
+			{ type: 'LIVE', name: '1172', releaseAt: '2026-11-30T09:31:59.714730' }
+		])
+
+		const offline = createClientPatchService(
+			createMemorySettingsStore(join(root, 'wow')),
+			async () => {
+				throw new Error('offline')
+			},
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+		const fallback = await offline.listPatchTypes()
+		expect(fallback.sourceUrl).toBeUndefined()
+		expect(fallback.types).toEqual([
+			{ type: 'LIVE', name: '' },
+			{ type: 'PTR', name: '' }
+		])
+	})
+
+	it('detects the patch type of a selected client and persists it', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-type-detect-ipc-'))
+		const wowPath = join(root, 'second')
+		await mkdir(join(wowPath, 'Data', 'ruRU'), { recursive: true })
+		await writeFile(join(wowPath, 'Data', 'ruRU', 'patch-ruRU-a.mpq'), 'dragonflight-a')
+		const store = createMemoryStore({
+			clients: [
+				{ id: 'main', path: join(root, 'main'), patchListType: 'LIVE' },
+				{ id: 'second', path: wowPath, patchListType: 'LIVE' }
+			]
+		})
+		const service = createClientPatchService(
+			store,
+			createTypeFetchJson([]),
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const settings = await service.detectPatchType({ clientId: 'second' })
+
+		expect(settings.clients.map((client) => client.patchListType)).toEqual(['LIVE', 'PTR'])
+		expect(settings.activeClientId).toBe('main')
+		await expect(service.detectPatchType({ clientId: 'missing' })).rejects.toThrow(
+			'Клиент не найден'
+		)
+
+		const offline = createClientPatchService(
+			store,
+			async () => {
+				throw new Error('offline')
+			},
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+		await expect(offline.detectPatchType({ clientId: 'second' })).rejects.toThrow(
+			'Не удалось определить тип клиента'
+		)
+	})
+})
+
+describe('client obsolete files', () => {
+	it('reports and deletes only exact-case regular files from the manifest delete list', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-obsolete-'))
+		const wowPath = join(root, 'wow')
+		await mkdir(join(wowPath, 'Data', 'ruRU'), { recursive: true })
+		await mkdir(join(wowPath, 'Data', 'patch-dir.mpq'), { recursive: true })
+		await writeFile(join(wowPath, 'Data', 'ok.mpq'), 'ok')
+		await writeFile(join(wowPath, 'Data', 'patch-a.mpq'), 'live patch')
+		await writeFile(join(wowPath, 'Data', 'patch-0.mpq'), 'old patch')
+		await writeFile(join(wowPath, 'Data', 'ruRU', 'patch-ruRU-[.mpq'), 'fps patch')
+		const deletedTargets: string[] = []
+		const service = createClientPatchService(
+			createMemorySettingsStore(wowPath),
+			async () => ({
+				patches: [createManifestFile('ok.mpq', '/Data/', 'ok')],
+				delete: [
+					{ path: 'Data/patch-A.mpq' },
+					{ path: 'Data/patch-0.mpq' },
+					{ path: 'Data/ruRU/patch-ruRU-[.mpq' },
+					{ path: 'Data/patch-dir.mpq' },
+					{ path: 'Data/missing.mpq' },
+					{ path: '../outside.mpq' }
+				]
+			}),
+			hashTestFile,
+			async (_url, targetPath) => {
+				deletedTargets.push(targetPath)
+			},
+			() => root
+		)
+
+		const result = await service.check()
+
+		expect(result.total).toBe(2)
+		expect(result.ok).toBe(1)
+		expect(result.obsolete).toBe(1)
+		expect(result.files[1]).toEqual({
+			fileName: 'patch-0.mpq',
+			relativePath: '/Data/',
+			targetPath: join(wowPath, 'Data', 'patch-0.mpq'),
+			expectedMd5: '',
+			expectedSize: 0,
+			actualSize: Buffer.byteLength('old patch'),
+			downloadUrl: '',
+			status: 'obsolete'
+		})
+
+		const download = await service.downloadMissing()
+
+		expect(download.deletedFiles).toEqual(['Data/patch-0.mpq'])
+		expect(download.total).toBe(0)
+		expect(deletedTargets).toEqual([])
+		await expect(stat(join(wowPath, 'Data', 'patch-0.mpq'))).rejects.toThrow()
+		await expect(readFile(join(wowPath, 'Data', 'patch-a.mpq'), 'utf8')).resolves.toBe(
+			'live patch'
+		)
+		await expect(
+			readFile(join(wowPath, 'Data', 'ruRU', 'patch-ruRU-[.mpq'), 'utf8')
+		).resolves.toBe('fps patch')
+		expect((await stat(join(wowPath, 'Data', 'patch-dir.mpq'))).isDirectory()).toBe(true)
+		expect((await readdir(join(wowPath, 'Data'))).sort()).toEqual(
+			['ok.mpq', 'patch-a.mpq', 'patch-dir.mpq', 'ruRU'].sort()
+		)
+	})
+
+	it('keeps a live patch listed in the delete list with another letter case', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-obsolete-live-'))
+		const wowPath = join(root, 'wow')
+		await mkdir(join(wowPath, 'Data'), { recursive: true })
+		await writeFile(join(wowPath, 'Data', 'patch-a.mpq'), 'live patch')
+		const service = createClientPatchService(
+			createMemorySettingsStore(wowPath),
+			async () => ({
+				patches: [createManifestFile('patch-a.mpq', '/Data/', 'live patch')],
+				delete: [{ path: 'Data/patch-A.mpq' }, { path: 'Data/patch-a.mpq' }]
+			}),
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const result = await service.check()
+		const download = await service.downloadMissing()
+
+		expect(result.obsolete).toBe(0)
+		expect(result.files.map((file) => file.status)).toEqual(['ok'])
+		expect(download.deletedFiles).toEqual([])
+		await expect(readFile(join(wowPath, 'Data', 'patch-a.mpq'), 'utf8')).resolves.toBe(
+			'live patch'
+		)
+	})
+
+	it('ignores the delete list when the manifest has no patches', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-obsolete-empty-'))
+		const wowPath = join(root, 'wow')
+		await mkdir(join(wowPath, 'Data'), { recursive: true })
+		await writeFile(join(wowPath, 'Data', 'patch-0.mpq'), 'old patch')
+		const service = createClientPatchService(
+			createMemorySettingsStore(wowPath),
+			async () => ({ patches: [], delete: [{ path: 'Data/patch-0.mpq' }] }),
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+
+		const result = await service.check()
+		const download = await service.downloadMissing()
+
+		expect(result.obsolete).toBe(0)
+		expect(download.deletedFiles).toEqual([])
+		await expect(readFile(join(wowPath, 'Data', 'patch-0.mpq'), 'utf8')).resolves.toBe(
+			'old patch'
+		)
+	})
+})
+
 function createManifestFile(filename: string, path: string, content: string) {
 	return {
 		filename,
@@ -427,25 +850,93 @@ function createManifestFile(filename: string, path: string, content: string) {
 	}
 }
 
-function createMemorySettingsStore(patch: Partial<LauncherSettings>): SettingsStore {
-	const settings: LauncherSettings = {
-		wowPath: '',
-		wtfBackupPath: '',
-		closeOnLaunch: false,
-		checkClientBeforeLaunch: true,
-		autoUpdateAddons: false,
-		allowPrereleaseUpdates: false,
-		githubProxyEnabled: false,
-		githubProxyUrl: '',
-		...patch
+function createCorePatch(
+	fileName: string,
+	relativePath: string,
+	content: string
+): ClientPatchManifestFile {
+	return normalizeClientPatchManifest({
+		patches: [createManifestFile(fileName, relativePath, content)]
+	})[0]
+}
+
+function createTypeManifests() {
+	return [
+		{
+			type: 'LIVE',
+			patches: [
+				createCorePatch('realmlist.wtf', '/Data/ruRU/', 'set realmlist'),
+				createCorePatch('patch-ruRU-a.mpq', '/Data/ruRU/', 'standard-a'),
+				createCorePatch('patch-ruRU-c.mpq', '/Data/ruRU/', 'standard-c')
+			]
+		},
+		{
+			type: 'PTR',
+			patches: [
+				createCorePatch('realmlist.wtf', '/Data/ruRU/', 'set realmlist'),
+				createCorePatch('patch-ruRU-a.mpq', '/Data/ruRU/', 'dragonflight-a'),
+				createCorePatch('patch-ruRU-c.mpq', '/Data/ruRU/', 'dragonflight-c')
+			]
+		}
+	]
+}
+
+function createTypeManifest(type: string) {
+	const contents = type === 'PTR' ? ['dragonflight-a', 'dragonflight-c'] : ['live-a', 'live-c']
+	return {
+		patch_list_type: type,
+		patches: [
+			createManifestFile('patch-ruRU-a.mpq', '/Data/ruRU/', contents[0]),
+			createManifestFile('patch-ruRU-c.mpq', '/Data/ruRU/', contents[1])
+		],
+		delete: []
 	}
+}
+
+function createTypeFetchJson(fetchCalls: string[]): FetchJson {
+	return async (url) => {
+		fetchCalls.push(url)
+		if (url === clientPatchListSourceUrls[0]) {
+			return {
+				patch_lists: [
+					{ type: 'LIVE', name: '1172' },
+					{ type: 'PTR', name: 'OBT Dragonflight UI12' },
+					{ type: 'TEST', name: 'Sirus Reborn' }
+				]
+			}
+		}
+
+		return createTypeManifest(new URL(url).searchParams.get('type') ?? '')
+	}
+}
+
+function sizes(...entries: Array<[ClientPatchManifestFile, number]>): Map<string, number> {
+	return new Map(entries.map(([patch, size]) => [getClientPatchFileKey(patch), size]))
+}
+
+async function hashTestFile(path: string): Promise<string> {
+	return createHash('md5')
+		.update(await readFile(path))
+		.digest('hex')
+}
+
+function createMemorySettingsStore(wowPath: string, patchListType = 'LIVE'): SettingsStore {
+	return createMemoryStore({ clients: [{ id: 'main', path: wowPath, patchListType }] })
+}
+
+function createMemoryStore(value: unknown): SettingsStore {
+	let settings = normalizeLauncherSettings(value)
 
 	return {
 		async get() {
 			return settings
 		},
-		async save(nextPatch) {
-			Object.assign(settings, nextPatch)
+		async save(patch) {
+			settings = applyLauncherSettingsPatch(settings, patch)
+			return settings
+		},
+		async update(mutator) {
+			settings = normalizeLauncherSettings(mutator(settings))
 			return settings
 		}
 	}

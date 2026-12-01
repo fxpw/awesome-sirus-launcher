@@ -1,23 +1,41 @@
-import { mkdir, mkdtemp, rm, stat } from 'node:fs/promises'
+import { lstat, mkdir, mkdtemp, readdir, rm, stat, unlink } from 'node:fs/promises'
 import type { Stats } from 'node:fs'
 import { dirname, join } from 'node:path'
 import type {
 	ClientCheckResult,
 	ClientCheckProgress,
+	ClientPatchCheckFile,
 	ClientPatchDownloadAllResult,
 	ClientPatchDownloadResult,
 	ClientPatchFileInput,
 	ClientPatchManifestFile,
 	ClientPatchManifestResult,
-	ClientPatchSourceInput
+	ClientPatchSourceInput,
+	ClientPatchTypesResult,
+	LauncherSettings,
+	WowClientIdInput
 } from '@shared/contracts'
-import { clientPatchSourceUrls } from '@shared/contracts'
+import {
+	clientPatchListSourceUrls,
+	clientPatchSourceUrls,
+	defaultClientPatchListType
+} from '@shared/contracts'
 import {
 	type ClientPatchManifestFile as CoreClientPatchManifestFile,
+	type ClientPatchTypeManifest,
 	createClientPatchTargetPath,
+	detectClientPatchListType,
+	fallbackClientPatchListTypes,
+	findClientPatchTypeEvidence,
+	getClientPatchFileKey,
 	isExpectedMd5,
-	normalizeClientPatchManifest
+	normalizeClientPatchDeleteList,
+	normalizeClientPatchManifest,
+	normalizeClientPatchTypes,
+	readClientPatchManifestListType,
+	selectClientPatchObsoleteCandidates
 } from '@core/clientPatches/clientPatches'
+import { updateWowClient } from '@core/settings/launcherSettings'
 import { moveFile } from '@main/files/moveFile'
 import type { SettingsStore } from '@main/settings/fileSettingsStore'
 
@@ -36,6 +54,18 @@ export interface ClientMd5Cache {
 	get(key: ClientMd5CacheKey): Promise<string | undefined>
 	set(key: ClientMd5CacheKey, md5: string): Promise<void>
 	clear(): Promise<void>
+}
+
+interface ClientPatchManifest {
+	sourceUrl: string
+	patchListType: string
+	patches: CoreClientPatchManifestFile[]
+	deletePaths: string[]
+}
+
+interface ObsoletePatchFile {
+	path: string
+	file: ClientPatchCheckFile
 }
 
 const emptyClientMd5Cache: ClientMd5Cache = {
@@ -60,6 +90,9 @@ export interface ClientPatchService {
 	clearCheckCache(): Promise<void>
 	downloadFile(input: ClientPatchFileInput): Promise<ClientPatchDownloadResult>
 	downloadMissing(input?: ClientPatchSourceInput): Promise<ClientPatchDownloadAllResult>
+	listPatchTypes(): Promise<ClientPatchTypesResult>
+	detectPatchType(input: WowClientIdInput): Promise<LauncherSettings>
+	detectPatchListTypeForPath(wowPath: string): Promise<string>
 }
 
 export function createClientPatchService(
@@ -81,16 +114,111 @@ export function createClientPatchService(
 		return activeCheckController
 	}
 
+	async function listPatchTypes(signal?: AbortSignal): Promise<ClientPatchTypesResult> {
+		const errors: string[] = []
+
+		for (const sourceUrl of clientPatchListSourceUrls) {
+			throwIfClientCheckCancelled(signal)
+			try {
+				const types = normalizeClientPatchTypes(await fetchJson(sourceUrl, { signal }))
+				return { loadedAt: new Date().toISOString(), sourceUrl, types }
+			} catch (error) {
+				throwIfClientCheckCancelled(signal)
+				errors.push(getErrorMessage(error))
+			}
+		}
+
+		console.warn(`[client] список типов клиента недоступен: ${errors.join('; ')}`)
+		return {
+			loadedAt: new Date().toISOString(),
+			types: fallbackClientPatchListTypes.map((type) => ({ ...type }))
+		}
+	}
+
+	async function detectPatchListType(
+		wowPath: string,
+		sourceUrl?: string,
+		signal?: AbortSignal
+	): Promise<string> {
+		const clientStat = await stat(wowPath).catch(() => undefined)
+		if (!clientStat?.isDirectory()) throw new Error('папка клиента недоступна')
+
+		const { types } = await listPatchTypes(signal)
+		const manifests: ClientPatchTypeManifest[] = []
+		for (const { type } of types) {
+			const manifest = await fetchManifest(fetchJson, type, sourceUrl, signal)
+			manifests.push({ type, patches: manifest.patches })
+		}
+
+		const localSizes = new Map<string, number>()
+		for (const patch of findClientPatchTypeEvidence(manifests)) {
+			throwIfClientCheckCancelled(signal)
+			const fileStat = await stat(createClientPatchTargetPath(wowPath, patch)).catch(
+				() => undefined
+			)
+			if (fileStat?.isFile()) localSizes.set(getClientPatchFileKey(patch), fileStat.size)
+		}
+
+		return detectClientPatchListType(manifests, localSizes)
+	}
+
+	async function detectPatchListTypeOrEmpty(
+		wowPath: string,
+		sourceUrl?: string,
+		signal?: AbortSignal
+	): Promise<string> {
+		try {
+			return await detectPatchListType(wowPath, sourceUrl, signal)
+		} catch (error) {
+			throwIfClientCheckCancelled(signal)
+			console.warn(`[client] тип клиента не определён: ${getErrorMessage(error)}`)
+			return ''
+		}
+	}
+
+	async function resolvePatchListType(
+		settings: LauncherSettings,
+		sourceUrl?: string,
+		signal?: AbortSignal
+	): Promise<string> {
+		const client = settings.clients.find((item) => item.id === settings.activeClientId)
+		if (client?.patchListType) return client.patchListType
+
+		const detected = await detectPatchListTypeOrEmpty(settings.wowPath, sourceUrl, signal)
+		if (!detected) return defaultClientPatchListType
+		if (client) {
+			await settingsStore.update((current) =>
+				persistDetectedPatchListType(current, client.id, detected)
+			)
+		}
+
+		return detected
+	}
+
+	async function loadManifest(input?: ClientPatchSourceInput, signal?: AbortSignal) {
+		const sourceUrl = input?.sourceUrl
+		if (sourceUrl && !isKnownManifestSource(sourceUrl)) {
+			throw new Error('Неизвестный источник manifest клиента')
+		}
+
+		const settings = await getSettingsWithWowPath(settingsStore)
+		throwIfClientCheckCancelled(signal)
+		const patchListType = await resolvePatchListType(settings, sourceUrl, signal)
+		const manifest = await fetchManifest(fetchJson, patchListType, sourceUrl, signal)
+
+		return { settings, manifest }
+	}
+
 	return {
 		async list(input) {
-			const settings = await getSettingsWithWowPath(settingsStore)
-			const manifest = await fetchManifest(fetchJson, input?.sourceUrl)
+			const { settings, manifest } = await loadManifest(input)
 			const files = manifest.patches.map((patch) => toManifestFile(settings.wowPath, patch))
 
 			return {
 				loadedAt: new Date().toISOString(),
 				sourceUrl: manifest.sourceUrl,
 				availableSourceUrls: [...clientPatchSourceUrls],
+				patchListType: manifest.patchListType,
 				total: files.length,
 				files
 			}
@@ -100,9 +228,7 @@ export function createClientPatchService(
 			const { signal } = checkController
 
 			try {
-				const settings = await getSettingsWithWowPath(settingsStore)
-				throwIfClientCheckCancelled(signal)
-				const manifest = await fetchManifest(fetchJson, input?.sourceUrl, signal)
+				const { settings, manifest } = await loadManifest(input, signal)
 				throwIfClientCheckCancelled(signal)
 				const files: ClientCheckResult['files'] = []
 				onProgress?.({
@@ -128,19 +254,24 @@ export function createClientPatchService(
 					})
 				}
 				throwIfClientCheckCancelled(signal)
+				for (const obsolete of await findObsoletePatchFiles(settings.wowPath, manifest)) {
+					files.push(obsolete.file)
+				}
+				throwIfClientCheckCancelled(signal)
 
 				const result = {
 					checkedAt: new Date().toISOString(),
 					sourceUrl: manifest.sourceUrl,
 					availableSourceUrls: [...clientPatchSourceUrls],
+					patchListType: manifest.patchListType,
 					total: files.length,
 					...countPatchStatuses(files),
 					files
 				}
 				onProgress?.({
 					phase: 'completed',
-					current: files.length,
-					total: files.length,
+					current: manifest.patches.length,
+					total: manifest.patches.length,
 					percent: 100,
 					sourceUrl: manifest.sourceUrl
 				})
@@ -156,8 +287,7 @@ export function createClientPatchService(
 			await md5Cache.clear()
 		},
 		async downloadFile(input) {
-			const settings = await getSettingsWithWowPath(settingsStore)
-			const manifest = await fetchManifest(fetchJson, input.sourceUrl)
+			const { settings, manifest } = await loadManifest(input)
 			const patch = findManifestPatch(manifest.patches, input)
 			const file = await downloadAndVerifyPatch(
 				settings.wowPath,
@@ -174,8 +304,19 @@ export function createClientPatchService(
 			}
 		},
 		async downloadMissing(input) {
-			const settings = await getSettingsWithWowPath(settingsStore)
-			const manifest = await fetchManifest(fetchJson, input?.sourceUrl)
+			const { settings, manifest } = await loadManifest(input)
+			const deletedFiles: string[] = []
+			for (const obsolete of await findObsoletePatchFiles(settings.wowPath, manifest)) {
+				try {
+					await unlink(obsolete.file.targetPath)
+				} catch (error) {
+					throw new Error(
+						`Не удалось удалить лишний файл ${obsolete.path}: ${getErrorMessage(error)}`
+					)
+				}
+				deletedFiles.push(obsolete.path)
+			}
+
 			const patchesToDownload: CoreClientPatchManifestFile[] = []
 			for (const patch of manifest.patches) {
 				const checked = await checkPatchFile(settings.wowPath, patch, hashFile, md5Cache)
@@ -199,8 +340,31 @@ export function createClientPatchService(
 			return {
 				downloadedAt: new Date().toISOString(),
 				total: files.length,
-				files
+				files,
+				deletedFiles
 			}
+		},
+		listPatchTypes() {
+			return listPatchTypes()
+		},
+		async detectPatchType(input) {
+			const settings = await settingsStore.get()
+			const client = settings.clients.find((item) => item.id === input.clientId)
+			if (!client) throw new Error('Клиент не найден')
+
+			let patchListType: string
+			try {
+				patchListType = await detectPatchListType(client.path)
+			} catch (error) {
+				throw new Error(`Не удалось определить тип клиента: ${getErrorMessage(error)}`)
+			}
+
+			return settingsStore.update((current) =>
+				updateWowClient(current, { clientId: client.id, patchListType })
+			)
+		},
+		detectPatchListTypeForPath(wowPath) {
+			return detectPatchListTypeOrEmpty(wowPath)
 		}
 	}
 }
@@ -210,6 +374,17 @@ async function getSettingsWithWowPath(settingsStore: SettingsStore) {
 	if (!settings.wowPath) throw new Error('Сначала выберите папку WoW')
 
 	return settings
+}
+
+function persistDetectedPatchListType(
+	settings: LauncherSettings,
+	clientId: string,
+	patchListType: string
+): LauncherSettings {
+	const client = settings.clients.find((item) => item.id === clientId)
+	if (!client || client.patchListType) return settings
+
+	return updateWowClient(settings, { clientId, patchListType })
 }
 
 function toManifestFile(
@@ -225,6 +400,44 @@ function toManifestFile(
 		downloadUrl: patch.downloadUrl,
 		updatedAt: patch.updatedAt
 	}
+}
+
+async function findObsoletePatchFiles(
+	wowPath: string,
+	manifest: ClientPatchManifest
+): Promise<ObsoletePatchFile[]> {
+	const obsoleteFiles: ObsoletePatchFile[] = []
+
+	for (const path of selectClientPatchObsoleteCandidates(
+		manifest.deletePaths,
+		manifest.patches
+	)) {
+		const separatorIndex = path.lastIndexOf('/')
+		const fileName = path.slice(separatorIndex + 1)
+		const relativePath = `/${path.slice(0, separatorIndex + 1)}`
+		const targetPath = createClientPatchTargetPath(wowPath, { fileName, relativePath })
+		const entryNames = await readdir(dirname(targetPath)).catch(() => [] as string[])
+		if (!entryNames.includes(fileName)) continue
+
+		const fileStat = await lstat(targetPath).catch(() => undefined)
+		if (!fileStat?.isFile()) continue
+
+		obsoleteFiles.push({
+			path,
+			file: {
+				fileName,
+				relativePath,
+				targetPath,
+				expectedMd5: '',
+				expectedSize: 0,
+				actualSize: fileStat.size,
+				downloadUrl: '',
+				status: 'obsolete'
+			}
+		})
+	}
+
+	return obsoleteFiles
 }
 
 async function checkPatchFile(
@@ -382,37 +595,40 @@ function countPatchStatuses(files: ClientCheckResult['files']) {
 	return {
 		ok: files.filter((file) => file.status === 'ok').length,
 		missing: files.filter((file) => file.status === 'missing').length,
-		outdated: files.filter((file) => file.status === 'outdated').length
+		outdated: files.filter((file) => file.status === 'outdated').length,
+		obsolete: files.filter((file) => file.status === 'obsolete').length
 	}
 }
 
-async function fetchManifest(fetchJson: FetchJson, sourceUrl?: string, signal?: AbortSignal) {
-	if (sourceUrl && !isKnownManifestSource(sourceUrl)) {
-		throw new Error('Неизвестный источник manifest клиента')
-	}
-
-	return fetchManifestWithFallback(fetchJson, signal, sourceUrl)
-}
-
-async function fetchManifestWithFallback(
+async function fetchManifest(
 	fetchJson: FetchJson,
-	signal?: AbortSignal,
-	startSourceUrl?: string
-) {
+	patchListType: string,
+	startSourceUrl?: string,
+	signal?: AbortSignal
+): Promise<ClientPatchManifest> {
 	const errors: string[] = []
 
 	for (const sourceUrl of createManifestSourceOrder(startSourceUrl)) {
 		throwIfClientCheckCancelled(signal)
 		try {
-			const raw = await fetchJson(sourceUrl, { signal })
+			const raw = await fetchJson(`${sourceUrl}?type=${encodeURIComponent(patchListType)}`, {
+				signal
+			})
 			throwIfClientCheckCancelled(signal)
+			const responseListType = readClientPatchManifestListType(raw)
+			if (responseListType && responseListType !== patchListType) {
+				throw new Error(`источник вернул тип ${responseListType} вместо ${patchListType}`)
+			}
+
 			return {
 				sourceUrl,
-				patches: normalizeClientPatchManifest(raw)
+				patchListType,
+				patches: normalizeClientPatchManifest(raw),
+				deletePaths: normalizeClientPatchDeleteList(raw)
 			}
 		} catch (error) {
 			throwIfClientCheckCancelled(signal)
-			errors.push(error instanceof Error ? error.message : String(error))
+			errors.push(getErrorMessage(error))
 		}
 	}
 
@@ -439,4 +655,8 @@ function isKnownManifestSource(sourceUrl: string): boolean {
 
 function throwIfClientCheckCancelled(signal?: AbortSignal): void {
 	if (signal?.aborted) throw new Error('Проверка клиента остановлена')
+}
+
+function getErrorMessage(error: unknown): string {
+	return error instanceof Error ? error.message : String(error)
 }

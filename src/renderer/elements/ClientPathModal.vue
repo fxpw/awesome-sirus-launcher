@@ -1,17 +1,14 @@
 <script setup lang="ts">
+import { FolderOpen } from '@lucide/vue'
 import BaseButton from '@renderer/components/BaseButton.vue'
-import TextField from '@renderer/components/TextField.vue'
 import { useLocale } from '@renderer/composables/useLocale'
 
 defineProps<{
-	wowPath: string
 	error: string
 }>()
 
 defineEmits<{
-	'update:wowPath': [value: string]
-	select: []
-	save: []
+	add: []
 }>()
 
 const { t } = useLocale()
@@ -31,16 +28,11 @@ const { t } = useLocale()
 				<p>{{ t('clientPathModal.description') }}</p>
 			</div>
 
-			<div class="path-row modal-path-row">
-				<TextField
-					:model-value="wowPath"
-					:placeholder="t('wow.placeholder')"
-					@update:model-value="$emit('update:wowPath', $event)"
-				/>
-				<BaseButton variant="secondary" @click="$emit('select')">
-					{{ t('wow.select') }}
+			<div class="modal-actions">
+				<BaseButton @click="$emit('add')">
+					<FolderOpen :size="16" />
+					{{ t('clientPathModal.add') }}
 				</BaseButton>
-				<BaseButton @click="$emit('save')">{{ t('wow.save') }}</BaseButton>
 			</div>
 
 			<p v-if="error" class="error">{{ error }}</p>

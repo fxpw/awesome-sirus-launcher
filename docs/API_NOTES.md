@@ -10,6 +10,13 @@
 - `https://s-patches.ru/api/client/patches`
 - `https://sirus.world/api/client/patches`
 
+Фактический формат (проверено 1 декабря 2026 года):
+
+- Запрос с `?type=<тип>` возвращает список этого типа: `LIVE` — стандартный интерфейс, `PTR` — Dragonflight UI, `TEST` — 64-битная сборка Sirus Reborn. Без `type` сервер отдаёт список по умолчанию (`patch_list_type: "OLD"`). Неизвестный тип отвечает `404` с `{"error":"No patch list available for this type"}`.
+- Ответ: `{ patches: [{ filename, path, size, md5, updated_at, storage_path, host }], delete: [{ path }], patch_list_type }`. `delete` — пути вида `Data/patch-A.mpq`, которые нужно удалить с диска; регистр важен: рядом живут рабочие `Data/patch-a.mpq`.
+- Список типов: `GET /api/client/list` на тех же хостах → `{"patch_lists":[{"type":"LIVE","name":"1172","release_at":"..."},{"type":"PTR","name":"OBT Dragonflight UI12","release_at":"..."}]}`. Официальный лаунчер скрывает `TEST` и при недоступном типе переключается на `LIVE`.
+- Списки `LIVE` и `PTR` отличаются только пятью файлами `Data/ruRU` (`patch-ruRU-a/c/d/e/i`) — и MD5, и размером; по размерам лаунчер определяет тип клиента.
+
 Перед реализацией нужно сохранить пример ответа API в `docs/samples/patches-response.json` или в тестовый fixture. После этого зафиксировать:
 
 - поля файла;

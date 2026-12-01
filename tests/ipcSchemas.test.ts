@@ -3,7 +3,17 @@ import { ZodError } from 'zod'
 import {
 	accountListResultSchema,
 	addAccountInputSchema,
+	addCustomAddonInputSchema,
+	addonCatalogEntrySchema,
+	addonInstallInputSchema,
+	addonInstallResultSchema,
+	addonSetClientsInputSchema,
+	addonSetClientsResultSchema,
+	addonSourcePathInputSchema,
+	addonsListResultSchema,
 	clientCheckResultSchema,
+	clientPatchDownloadAllResultSchema,
+	clientPatchTypesResultSchema,
 	createWtfBackupResultSchema,
 	deleteAccountInputSchema,
 	deleteWtfBackupResultSchema,
@@ -13,10 +23,13 @@ import {
 	gameLaunchResultSchema,
 	githubTokenInputSchema,
 	launcherSettingsPatchSchema,
+	launcherSettingsSchema,
 	miningConfigInputSchema,
 	miningStateSchema,
 	restoreWtfBackupResultSchema,
 	selectAccountInputSchema,
+	updateWowClientInputSchema,
+	wowClientIdInputSchema,
 	wtfBackupActionInputSchema,
 	wtfBackupListSchema,
 	wowPathValidationSchema
@@ -206,17 +219,220 @@ describe('ipc schemas', () => {
 			status: 'ok'
 		}
 
+		const obsoleteFile = {
+			fileName: 'patch-0.mpq',
+			relativePath: '/Data/',
+			targetPath: 'F:/wow/Data/patch-0.mpq',
+			expectedMd5: '',
+			expectedSize: 0,
+			actualSize: 4,
+			downloadUrl: '',
+			status: 'obsolete'
+		}
+
 		expect(
 			clientCheckResultSchema.parse({
 				checkedAt: '2026-06-14T10:20:30.000Z',
 				sourceUrl: 'https://s-patches.pro/api/client/patches',
 				availableSourceUrls: [...clientPatchSourceUrls],
-				total: 1,
+				patchListType: 'PTR',
+				total: 2,
 				ok: 1,
 				missing: 0,
 				outdated: 0,
-				files: [file]
+				obsolete: 1,
+				files: [file, obsoleteFile]
 			})
-		).toMatchObject({ total: 1, files: [file] })
+		).toMatchObject({ total: 2, patchListType: 'PTR', files: [file, obsoleteFile] })
+		expect(
+			clientPatchDownloadAllResultSchema.parse({
+				downloadedAt: '2026-06-14T10:20:30.000Z',
+				total: 1,
+				files: [file],
+				deletedFiles: ['Data/patch-0.mpq']
+			})
+		).toMatchObject({ deletedFiles: ['Data/patch-0.mpq'] })
+		expect(() =>
+			clientPatchDownloadAllResultSchema.parse({
+				downloadedAt: '2026-06-14T10:20:30.000Z',
+				total: 0,
+				files: []
+			})
+		).toThrow(ZodError)
+	})
+
+	it('validates client settings input and output shapes', () => {
+		const client = {
+			id: 'main',
+			name: 'World of Warcraft Sirus',
+			path: 'F:/wow',
+			patchListType: 'PTR'
+		}
+		const settings = {
+			wowPath: 'F:/wow',
+			clients: [client],
+			activeClientId: 'main',
+			wtfBackupPath: '',
+			closeOnLaunch: false,
+			checkClientBeforeLaunch: false,
+			autoUpdateAddons: false,
+			allowPrereleaseUpdates: false,
+			githubProxyEnabled: false,
+			githubProxyUrl: '',
+			addonLinksEnabled: true,
+			addonStorePath: 'D:/addons',
+			addonSourcePaths: ['D:/dev']
+		}
+
+		expect(launcherSettingsSchema.parse(settings)).toEqual(settings)
+		expect(() => launcherSettingsSchema.parse({ ...settings, clients: undefined })).toThrow(
+			ZodError
+		)
+		expect(
+			launcherSettingsPatchSchema.parse({ addonLinksEnabled: true, addonStorePath: 'D:/a' })
+		).toEqual({ addonLinksEnabled: true, addonStorePath: 'D:/a' })
+		for (const key of ['clients', 'activeClientId', 'addonSourcePaths']) {
+			expect(() => launcherSettingsPatchSchema.parse({ [key]: [] })).toThrow(ZodError)
+		}
+		expect(wowClientIdInputSchema.parse({ clientId: ' main ' })).toEqual({ clientId: 'main' })
+		expect(() => wowClientIdInputSchema.parse({ clientId: ' ' })).toThrow('Не выбран клиент')
+		expect(() => wowClientIdInputSchema.parse({ clientId: 'main', extra: 1 })).toThrow(ZodError)
+		expect(
+			updateWowClientInputSchema.parse({
+				clientId: 'main',
+				name: '  Основной  ',
+				patchListType: ' ptr '
+			})
+		).toEqual({ clientId: 'main', name: 'Основной', patchListType: 'PTR' })
+		expect(updateWowClientInputSchema.parse({ clientId: 'main', patchListType: '' })).toEqual({
+			clientId: 'main',
+			patchListType: ''
+		})
+		expect(() =>
+			updateWowClientInputSchema.parse({ clientId: 'main', patchListType: 'P T R' })
+		).toThrow('Некорректный тип клиента')
+		expect(() =>
+			updateWowClientInputSchema.parse({ clientId: 'main', name: 'x'.repeat(65) })
+		).toThrow('Название клиента длиннее 64 символов')
+		expect(addonSourcePathInputSchema.parse({ path: ' D:/dev ' })).toEqual({ path: 'D:/dev' })
+		expect(() => addonSourcePathInputSchema.parse({ path: '' })).toThrow(ZodError)
+	})
+
+	it('validates client patch types output shape', () => {
+		const result = {
+			loadedAt: '2026-11-30T09:31:59.714Z',
+			sourceUrl: 'https://s-patches.pro/api/client/list',
+			types: [
+				{ type: 'LIVE', name: '1172', releaseAt: '2026-11-30T09:31:59.714730' },
+				{ type: 'PTR', name: 'OBT Dragonflight UI12' }
+			]
+		}
+
+		expect(clientPatchTypesResultSchema.parse(result)).toEqual(result)
+		expect(
+			clientPatchTypesResultSchema.parse({ loadedAt: result.loadedAt, types: [] })
+		).toEqual({ loadedAt: result.loadedAt, types: [] })
+	})
+})
+
+describe('addon ipc schemas', () => {
+	const summary = {
+		id: 'local:d:/dev/elvui v2',
+		source: 'local',
+		name: 'ElvUI v2',
+		branch: '',
+		folders: ['ElvUI'],
+		localPath: 'D:/dev/ElvUI v2',
+		status: 'linked',
+		installedFolders: ['ElvUI'],
+		missingFolders: [],
+		gitFolders: [],
+		linkedFolders: ['ElvUI'],
+		clientLinks: [
+			{ clientId: 'main', state: 'linked' },
+			{ clientId: 'test', state: 'unavailable' }
+		]
+	}
+	const list = {
+		loadedAt: '2026-12-01T10:00:00.000Z',
+		total: 1,
+		community: 0,
+		sirus: 0,
+		custom: 0,
+		local: 1,
+		addons: [summary]
+	}
+
+	it('parses persisted custom addons and local addon summaries', () => {
+		const custom = {
+			id: 'custom:my-addon:1',
+			source: 'custom',
+			name: 'My Addon',
+			branch: 'main',
+			folders: [],
+			githubUrl: 'https://github.com/example/my-addon',
+			repo: 'example/my-addon'
+		}
+
+		expect(addonCatalogEntrySchema.parse(custom)).toEqual(custom)
+		expect(addonsListResultSchema.parse(list)).toEqual(list)
+		expect(() =>
+			addonsListResultSchema.parse({
+				...list,
+				addons: [{ ...summary, clientLinks: [{ clientId: 'main', state: 'gone' }] }]
+			})
+		).toThrow(ZodError)
+		expect(() => addonsListResultSchema.parse({ ...list, local: undefined })).toThrow(ZodError)
+	})
+
+	it('validates addon install and set-clients shapes', () => {
+		expect(addonInstallInputSchema.parse({ addonId: 'community:elvui' })).toEqual({
+			addonId: 'community:elvui'
+		})
+		expect(
+			addonInstallInputSchema.parse({ addonId: 'community:elvui', clientIds: ['main'] })
+		).toEqual({ addonId: 'community:elvui', clientIds: ['main'] })
+		expect(() =>
+			addonInstallInputSchema.parse({ addonId: 'community:elvui', replace: true })
+		).toThrow(ZodError)
+		expect(
+			addonInstallResultSchema.parse({
+				installedAt: list.loadedAt,
+				addon: summary,
+				installedFolders: ['ElvUI'],
+				skippedGitFolders: [],
+				linkedClientIds: ['main']
+			})
+		).toMatchObject({ linkedClientIds: ['main'] })
+		expect(
+			addonSetClientsInputSchema.parse({ addonId: summary.id, clientIds: [], replace: true })
+		).toEqual({ addonId: summary.id, clientIds: [], replace: true })
+		expect(() => addonSetClientsInputSchema.parse({ addonId: summary.id })).toThrow(ZodError)
+		expect(() =>
+			addonSetClientsInputSchema.parse({ addonId: summary.id, clientIds: [''] })
+		).toThrow(ZodError)
+		expect(
+			addonSetClientsResultSchema.parse({
+				updatedAt: list.loadedAt,
+				addon: summary,
+				linkedClientIds: ['main'],
+				unlinkedClientIds: [],
+				skipped: [{ clientId: 'test', reason: 'Папка клиента недоступна' }]
+			})
+		).toMatchObject({ skipped: [{ clientId: 'test' }] })
+	})
+
+	it('rejects custom addon folders that are not a single folder name', () => {
+		const input = { name: 'My Addon', githubUrl: 'https://github.com/example/my-addon' }
+
+		const parsed = addCustomAddonInputSchema.parse({ ...input, folders: [' MyAddon '] })
+
+		expect(parsed.folders).toEqual(['MyAddon'])
+		expect(() => addCustomAddonInputSchema.parse({ ...input, folders: ['..'] })).toThrow(
+			'Некорректное имя папки аддона'
+		)
+		expect(() =>
+			addCustomAddonInputSchema.parse({ ...input, folders: ['..\\..\\WTF'] })
+		).toThrow('Некорректное имя папки аддона')
 	})
 })

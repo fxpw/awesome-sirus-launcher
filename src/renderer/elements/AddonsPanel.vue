@@ -1,11 +1,26 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, ArrowUpDown, ExternalLink, Trash2 } from '@lucide/vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, onUnmounted, ref, watch } from 'vue'
+import {
+	ArrowDown,
+	ArrowUp,
+	ArrowUpDown,
+	Download,
+	ExternalLink,
+	FileDown,
+	FileUp,
+	Plus,
+	RefreshCw,
+	Search,
+	SearchCheck,
+	Trash2
+} from '@lucide/vue'
 import type {
 	AddonCatalogSource,
+	AddonClientLinkSkip,
 	AddonProgress,
 	AddonsListResult,
-	AddonSummary
+	AddonSummary,
+	LauncherSettings
 } from '@shared/contracts'
 import { launcherApi } from '@renderer/api/launcherApi'
 import BaseButton from '@renderer/components/BaseButton.vue'
@@ -13,14 +28,26 @@ import BasePanel from '@renderer/components/BasePanel.vue'
 import StatusBadge from '@renderer/components/StatusBadge.vue'
 import TextField from '@renderer/components/TextField.vue'
 import { useLocale } from '@renderer/composables/useLocale'
+import AddonClientsModal from '@renderer/elements/AddonClientsModal.vue'
+import {
+	createAddonListKey,
+	getClientLinkState,
+	getClientLinkStateLabelKey,
+	getClientsDialogMode,
+	getConnectedClientIds,
+	summarizeClientLinks,
+	type AddonClientsDialogMode
+} from '@renderer/shared/addonClientLinks'
 import { cleanIpcErrorMessage, getUserErrorMessage } from '@renderer/shared/errors'
 
 const props = defineProps<{
 	addonResult?: AddonsListResult | null
 	checkingExternal?: boolean
+	settings: LauncherSettings | null
 }>()
 const emit = defineEmits<{
 	checked: [result: AddonsListResult]
+	busy: [value: boolean]
 	'open-settings': []
 }>()
 
@@ -55,21 +82,33 @@ const tooltipElement = ref<HTMLElement | null>(null)
 const tableSearch = ref<Record<AddonCatalogSource, string>>({
 	sirus: '',
 	community: '',
-	custom: ''
+	custom: '',
+	local: ''
 })
 const addonProgress = ref<AddonProgress | null>(null)
+const clientsDialog = ref<{ addonId: string; mode: AddonClientsDialogMode } | null>(null)
+const linkSkips = ref<AddonClientLinkSkip[]>([])
 let removeAddonProgressListener: (() => void) | undefined
 let failedAction: (() => Promise<void>) | undefined
 let tooltipAnchorX = 0
 let tooltipAnchorY = 0
 let tooltipFrame = 0
+let loadedListKey = createAddonListKey(props.settings)
+let staleAddonResult: AddonsListResult | null | undefined
 
+const linksEnabled = computed(() => props.settings?.addonLinksEnabled === true)
+const clients = computed(() => props.settings?.clients ?? [])
+const addonListKey = computed(() => createAddonListKey(props.settings))
 const addons = computed(() => mergeAddonLists(catalogAddons.value, checkedAddons.value))
+const dialogAddon = computed(() =>
+	addons.value.find((addon) => addon.id === clientsDialog.value?.addonId)
+)
 const addonsBySource = computed(() => {
 	const groups: Record<AddonCatalogSource, AddonSummary[]> = {
 		sirus: [],
 		community: [],
-		custom: []
+		custom: [],
+		local: []
 	}
 	for (const addon of addons.value) groups[addon.source].push(addon)
 	return groups
@@ -107,11 +146,14 @@ const remoteWarningDetails = computed(() =>
 		message: `${addon.name}: ${cleanIpcErrorMessage(addon.error ?? t('addons.error'))}`
 	}))
 )
-const addonTables = computed(() => [
-	createAddonTable('sirus', t('addons.table.sirus')),
-	createAddonTable('community', t('addons.table.community')),
-	createAddonTable('custom', t('addons.table.custom'))
-])
+const addonTables = computed(() =>
+	[
+		createAddonTable('sirus', t('addons.table.sirus')),
+		createAddonTable('community', t('addons.table.community')),
+		createAddonTable('custom', t('addons.table.custom')),
+		createAddonTable('local', t('addons.table.local'))
+	].filter((table) => table.key !== 'local' || table.total > 0)
+)
 const isChecking = computed(() => checking.value || props.checkingExternal === true)
 const isBusy = computed(() => running.value || props.checkingExternal === true)
 
@@ -123,6 +165,18 @@ watch(
 	},
 	{ immediate: true }
 )
+
+watch([addonListKey, running], ([key, busy]) => {
+	if (busy || key === loadedListKey) return
+	loadedListKey = key
+	staleAddonResult = props.addonResult
+	checkedAddons.value = []
+	void loadAddons()
+})
+
+watch(running, (busy) => emit('busy', busy))
+
+onBeforeUnmount(() => emit('busy', false))
 
 onMounted(() => {
 	removeAddonProgressListener = launcherApi.addons.onProgress((progress: AddonProgress) => {
@@ -145,7 +199,9 @@ async function loadAddons(): Promise<void> {
 		loading.value = true
 		const result = await launcherApi.addons.list()
 		catalogAddons.value = result.addons
-		if (props.addonResult) mergeCheckedAddons(props.addonResult.addons)
+		if (props.addonResult && props.addonResult !== staleAddonResult) {
+			mergeCheckedAddons(props.addonResult.addons)
+		}
 		notice.value = t('addons.loaded')
 	})
 }
@@ -164,15 +220,77 @@ async function checkAddons(): Promise<void> {
 }
 
 async function installAddon(addon: AddonSummary): Promise<void> {
+	if (linksEnabled.value && getClientsDialogMode(addon) === 'install') {
+		openClientsDialog(addon)
+		return
+	}
+
 	await run(async () => {
 		updatingAddonId.value = addon.id
-		const result = await launcherApi.addons.install({ addonId: addon.id })
+		const result = await launcherApi.addons.install({
+			addonId: addon.id,
+			clientIds: linksEnabled.value
+				? getConnectedClientIds(addon.clientLinks, clients.value)
+				: undefined
+		})
 		upsertCheckedAddon(result.addon)
 		const checked = await launcherApi.addons.check()
 		checkedAddons.value = checked.addons
 		emit('checked', checked)
 		notice.value = t('addons.installed')
 	})
+}
+
+function openClientsDialog(addon: AddonSummary): void {
+	hideTooltip()
+	error.value = ''
+	linkSkips.value = []
+	clientsDialog.value = { addonId: addon.id, mode: getClientsDialogMode(addon) }
+}
+
+function closeClientsDialog(): void {
+	clientsDialog.value = null
+	linkSkips.value = []
+}
+
+async function applyAddonClients(clientIds: string[], replace: boolean): Promise<void> {
+	const dialog = clientsDialog.value
+	if (!dialog) return
+
+	await run(async () => {
+		const addonId = dialog.addonId
+		updatingAddonId.value = addonId
+		linkSkips.value = []
+		if (dialog.mode === 'install') {
+			const installed = await launcherApi.addons.install({ addonId, clientIds })
+			upsertCheckedAddon(installed.addon)
+			clientsDialog.value = { addonId, mode: 'manage' }
+			if (clientIds.some((clientId) => !installed.linkedClientIds.includes(clientId))) {
+				const linked = await launcherApi.addons.setClients({ addonId, clientIds, replace })
+				linkSkips.value = linked.skipped
+			}
+			const checked = await launcherApi.addons.check()
+			checkedAddons.value = checked.addons
+			emit('checked', checked)
+			notice.value = t('addons.installed')
+		} else {
+			const result = await launcherApi.addons.setClients({ addonId, clientIds, replace })
+			applyClientLinks(result.addon)
+			linkSkips.value = result.skipped
+			notice.value = t('addonLinks.applied')
+		}
+		if (linkSkips.value.length === 0) clientsDialog.value = null
+	})
+}
+
+function applyClientLinks(addon: AddonSummary): void {
+	const withLinks = (item: AddonSummary): AddonSummary =>
+		item.id === addon.id ? { ...item, clientLinks: addon.clientLinks } : item
+	catalogAddons.value = catalogAddons.value.map(withLinks)
+	upsertCheckedAddon(withLinks(addons.value.find((item) => item.id === addon.id) ?? addon))
+	if (props.addonResult) {
+		emit('checked', { ...props.addonResult, addons: props.addonResult.addons.map(withLinks) })
+	}
 }
 
 function requestDeleteAddon(addon: AddonSummary): void {
@@ -388,17 +506,23 @@ async function ensureCatalogLoaded(): Promise<void> {
 
 function getStatusLabel(addon: AddonSummary): string {
 	if (addon.error) return t('addons.status.checkFailed')
+	if (addon.source === 'local') return t('addons.status.local')
 	if (addon.status === 'installed') return t('addons.status.installed')
 	if (addon.status === 'outdated') return t('addons.status.outdated')
 	if (addon.status === 'not-installed') return t('addons.status.notInstalled')
 	if (addon.status === 'manual-git') return t('addons.status.manualGit')
+	if (addon.status === 'linked') return t('addons.status.linked')
 	return t('addons.status.unknown')
 }
 
 function getStatusReason(addon: AddonSummary): string {
 	if (addon.error) return cleanIpcErrorMessage(addon.error)
+	if (addon.source === 'local') return t('addons.reason.local', { path: addon.localPath ?? '' })
+	if (addon.status === 'linked') return t('addons.reason.linked')
 	if (addon.status === 'manual-git') return t('addons.reason.manualGit')
-	if (addon.status === 'not-installed') return t('addons.reason.notInstalled')
+	if (addon.status === 'not-installed') {
+		return t(linksEnabled.value ? 'addons.reason.notInStore' : 'addons.reason.notInstalled')
+	}
 	if (addon.missingFolders.length > 0) {
 		return t('addons.reason.missingFolders', { folders: addon.missingFolders.join(', ') })
 	}
@@ -429,9 +553,25 @@ function compareStatusBuckets(left: AddonSummary, right: AddonSummary): number {
 
 function canDeleteAddon(addon: AddonSummary): boolean {
 	return (
+		addon.source !== 'local' &&
 		(addon.status === 'installed' || addon.status === 'outdated') &&
 		deletingAddonId.value !== addon.id
 	)
+}
+
+function getClientsSummary(addon: AddonSummary) {
+	return summarizeClientLinks(addon.clientLinks, clients.value)
+}
+
+function getClientsTitle(addon: AddonSummary): string {
+	const summary = getClientsSummary(addon)
+	return [
+		t('addons.clientsSummary', { connected: summary.connected, total: summary.total }),
+		...clients.value.map(
+			(client) =>
+				`${client.name}: ${t(getClientLinkStateLabelKey(getClientLinkState(addon.clientLinks, client.id)))}`
+		)
+	].join('\n')
 }
 
 function getAddonGithubUrl(addon: AddonSummary): string | undefined {
@@ -475,10 +615,6 @@ function getSortButtonTitle(key: 'name' | 'status'): string {
 function getSortAria(key: 'name' | 'status'): 'ascending' | 'descending' | 'none' {
 	if (sortKey.value !== key) return 'none'
 	return sortDirection.value === 'asc' ? 'ascending' : 'descending'
-}
-
-function getTableSearchPlaceholder(title: string): string {
-	return `${title} (${t('addons.search.short')})`
 }
 
 async function showTooltip(addon: AddonSummary, event: MouseEvent): Promise<void> {
@@ -564,14 +700,17 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 				<p>{{ t('addons.description') }}</p>
 			</div>
 			<div class="panel-heading__actions">
-				<BaseButton variant="secondary" :disabled="isBusy" @click="loadAddons">
+				<BaseButton variant="ghost" :disabled="isBusy" @click="loadAddons">
+					<Download :size="15" />
 					{{ loading ? t('addons.loading') : t('addons.load') }}
 				</BaseButton>
-				<BaseButton :disabled="isBusy" @click="checkAddons">
-					{{ isChecking ? t('addons.checking') : t('addons.check') }}
-				</BaseButton>
 				<BaseButton variant="secondary" :disabled="isBusy" @click="updateAll">
+					<RefreshCw :size="15" />
 					{{ t('addons.updateAll') }}
+				</BaseButton>
+				<BaseButton :disabled="isBusy" @click="checkAddons">
+					<SearchCheck :size="15" />
+					{{ isChecking ? t('addons.checking') : t('addons.check') }}
 				</BaseButton>
 			</div>
 		</div>
@@ -585,6 +724,9 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 			}}</StatusBadge>
 			<StatusBadge tone="neutral">{{
 				t('addons.sourceCustom', { total: addonsBySource.custom.length })
+			}}</StatusBadge>
+			<StatusBadge v-if="addonsBySource.local.length > 0" tone="neutral">{{
+				t('addons.sourceLocal', { total: addonsBySource.local.length })
 			}}</StatusBadge>
 			<StatusBadge :tone="problemCount > 0 ? 'warning' : 'ok'">
 				{{ t('addons.problemCount', { total: problemCount }) }}
@@ -629,10 +771,10 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 				</details>
 			</div>
 			<div class="addon-remote-warning__actions">
-				<BaseButton variant="secondary" :disabled="isBusy" @click="retryRemoteOperation">
+				<BaseButton variant="ghost" :disabled="isBusy" @click="retryRemoteOperation">
 					{{ isChecking ? t('addons.checking') : t('addons.retry') }}
 				</BaseButton>
-				<BaseButton variant="secondary" @click="emit('open-settings')">
+				<BaseButton variant="ghost" @click="emit('open-settings')">
 					{{ t('addons.openConnectionSettings') }}
 				</BaseButton>
 			</div>
@@ -641,13 +783,20 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 		<div class="addon-custom-form">
 			<TextField v-model="customName" :placeholder="t('addons.customName')" />
 			<TextField v-model="customUrl" :placeholder="t('addons.customUrl')" />
-			<BaseButton :disabled="isBusy || !customName || !customUrl" @click="addCustomAddon">
+			<BaseButton
+				variant="secondary"
+				:disabled="isBusy || !customName || !customUrl"
+				@click="addCustomAddon"
+			>
+				<Plus :size="15" />
 				{{ t('addons.customAdd') }}
 			</BaseButton>
-			<BaseButton variant="secondary" :disabled="isBusy" @click="exportCustomAddons">
+			<BaseButton variant="ghost" :disabled="isBusy" @click="exportCustomAddons">
+				<FileDown :size="15" />
 				{{ t('addons.customExport') }}
 			</BaseButton>
-			<BaseButton variant="secondary" :disabled="isBusy" @click="importCustomAddons">
+			<BaseButton variant="ghost" :disabled="isBusy" @click="importCustomAddons">
+				<FileUp :size="15" />
 				{{ t('addons.customImport') }}
 			</BaseButton>
 		</div>
@@ -657,19 +806,22 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 
 		<section v-for="table in addonTables" :key="table.key" class="addon-table-section">
 			<div class="addon-table-section__heading">
-				<div class="addon-table-section__heading-main">
-					<div class="addon-table-section__search">
-						<TextField
-							v-model="tableSearch[table.key]"
-							:placeholder="getTableSearchPlaceholder(table.title)"
-						/>
-					</div>
-				</div>
+				<h4 class="addon-table-section__title">{{ table.title }}</h4>
 				<StatusBadge tone="neutral">{{ table.total }}</StatusBadge>
+				<label class="addon-table-section__search">
+					<Search :size="15" aria-hidden="true" />
+					<TextField
+						v-model="tableSearch[table.key]"
+						:placeholder="t('addons.search.placeholder')"
+						:aria-label="`${table.title}: ${t('addons.search.placeholder')}`"
+					/>
+				</label>
 			</div>
-			<div class="addons-table">
+			<div class="addons-table" :class="{ 'addons-table--links': linksEnabled }">
 				<div class="addons-table__head">
-					<div class="addons-table__head-cell addons-table__head-cell--sortable">
+					<div
+						class="addons-table__head-cell addons-table__head-cell--sortable addons-table__cell--name"
+					>
 						<span>{{ t('addons.table.name') }}</span>
 						<button
 							type="button"
@@ -706,6 +858,9 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 							<ArrowUp v-else :size="14" />
 						</button>
 					</div>
+					<span v-if="linksEnabled" class="addons-table__head-cell">
+						{{ t('addons.table.clients') }}
+					</span>
 					<span class="addons-table__head-cell">{{ t('addons.table.action') }}</span>
 				</div>
 				<div v-if="table.addons.length === 0" class="addons-table__empty">
@@ -720,17 +875,37 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 					@mouseleave="hideTooltip(addon.id)"
 					@contextmenu="handleRowContextMenu(addon.id, $event)"
 				>
-					<div class="path-text">
+					<div class="path-text addons-table__cell--name">
 						<strong>{{ addon.name }}</strong>
-						<span>{{ addon.category || addon.author || addon.description }}</span>
+						<span>{{
+							addon.source === 'local'
+								? addon.localPath
+								: addon.category || addon.author || addon.description
+						}}</span>
 					</div>
-					<span
+					<span class="addons-table__version"
 						>{{ addon.installedVersion || '-' }} /
 						{{ addon.remoteVersion || '-' }}</span
 					>
 					<StatusBadge :tone="getStatusTone(addon)" :title="getStatusReason(addon)">
 						{{ getStatusLabel(addon) }}
 					</StatusBadge>
+					<button
+						v-if="linksEnabled"
+						type="button"
+						class="addon-clients-button"
+						:class="`addon-clients-button--${getClientsSummary(addon).tone}`"
+						:title="getClientsTitle(addon)"
+						:aria-label="getClientsTitle(addon)"
+						:disabled="isBusy || clients.length === 0"
+						@click="openClientsDialog(addon)"
+					>
+						<span
+							>{{ getClientsSummary(addon).connected }}/{{
+								getClientsSummary(addon).total
+							}}</span
+						>
+					</button>
 					<div
 						class="addon-actions"
 						:class="{
@@ -747,11 +922,13 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 							:title="t('addons.openGithub')"
 							:aria-label="t('addons.openGithub')"
 						>
-							<ExternalLink :size="18" />
+							<ExternalLink :size="15" />
 						</a>
 						<BaseButton
-							variant="secondary"
-							:disabled="addon.status === 'manual-git' || isBusy"
+							v-if="addon.source !== 'local'"
+							:disabled="
+								addon.status === 'manual-git' || addon.status === 'linked' || isBusy
+							"
 							@click="installAddon(addon)"
 						>
 							{{ getInstallActionLabel(addon) }}
@@ -765,7 +942,7 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 							:disabled="isBusy"
 							@click="requestDeleteAddon(addon)"
 						>
-							<Trash2 :size="18" />
+							<Trash2 :size="15" />
 						</BaseButton>
 					</div>
 				</div>
@@ -788,36 +965,53 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 			<strong>{{ activeTooltip.name }}</strong>
 			<p v-if="activeTooltip.description">{{ activeTooltip.description }}</p>
 		</div>
-	</Teleport>
 
-	<div v-if="addonPendingDelete" class="modal-overlay">
-		<section class="modal-shell" role="dialog" aria-modal="true">
-			<div class="modal-heading">
-				<div>
-					<p class="eyebrow">{{ t('addons.delete') }}</p>
-					<h3>{{ t('addons.deleteTitle') }}</h3>
-					<p>
-						{{
-							t('addons.deleteDescription', {
-								name: addonPendingDelete.name
-							})
-						}}
-					</p>
+		<div v-if="addonPendingDelete" class="modal-overlay">
+			<section class="modal-shell" role="dialog" aria-modal="true">
+				<div class="modal-heading">
+					<div>
+						<p class="eyebrow">{{ t('addons.delete') }}</p>
+						<h3>{{ t('addons.deleteTitle') }}</h3>
+						<p>
+							{{
+								t(
+									linksEnabled
+										? 'addons.deleteDescriptionLinks'
+										: 'addons.deleteDescription',
+									{ name: addonPendingDelete.name }
+								)
+							}}
+						</p>
+					</div>
 				</div>
-			</div>
-			<p v-if="error" class="error">{{ error }}</p>
-			<div class="modal-actions">
-				<BaseButton variant="secondary" @click="cancelDeleteAddon">
-					{{ t('addons.deleteCancel') }}
-				</BaseButton>
-				<BaseButton variant="danger" :disabled="isBusy" @click="confirmDeleteAddon">
-					{{
-						deletingAddonId === addonPendingDelete.id
-							? t('addons.deleting')
-							: t('addons.deleteConfirm')
-					}}
-				</BaseButton>
-			</div>
-		</section>
-	</div>
+				<p v-if="error" class="error">{{ error }}</p>
+				<div class="modal-actions">
+					<BaseButton variant="secondary" @click="cancelDeleteAddon">
+						{{ t('addons.deleteCancel') }}
+					</BaseButton>
+					<BaseButton variant="danger" :disabled="isBusy" @click="confirmDeleteAddon">
+						{{
+							deletingAddonId === addonPendingDelete.id
+								? t('addons.deleting')
+								: t('addons.deleteConfirm')
+						}}
+					</BaseButton>
+				</div>
+			</section>
+		</div>
+
+		<AddonClientsModal
+			v-if="clientsDialog && dialogAddon"
+			:addon="dialogAddon"
+			:clients="clients"
+			:active-client-id="settings?.activeClientId ?? ''"
+			:mode="clientsDialog.mode"
+			:busy="running"
+			:progress="addonProgressLabel"
+			:error="error"
+			:skipped="linkSkips"
+			@close="closeClientsDialog"
+			@apply="applyAddonClients"
+		/>
+	</Teleport>
 </template>

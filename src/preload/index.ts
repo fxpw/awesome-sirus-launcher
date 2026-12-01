@@ -4,6 +4,9 @@ import type {
 	AddCustomAddonInput,
 	AddAccountInput,
 	AddonActionInput,
+	AddonInstallInput,
+	AddonSetClientsInput,
+	AddonSourcePathInput,
 	ClientPatchFileInput,
 	ClientPatchSourceInput,
 	DeleteAccountInput,
@@ -12,6 +15,8 @@ import type {
 	LauncherSettingsPatch,
 	MiningConfigInput,
 	SelectAccountInput,
+	UpdateWowClientInput,
+	WowClientIdInput,
 	WtfBackupActionInput
 } from '@shared/contracts'
 import { ipcChannels } from '@shared/contracts'
@@ -34,7 +39,18 @@ const api: LauncherApi = {
 		save: (patch: LauncherSettingsPatch) =>
 			ipcRenderer.invoke(ipcChannels.settings.save, patch),
 		selectWowPath: () => ipcRenderer.invoke(ipcChannels.settings.selectWowPath),
-		selectWtfBackupPath: () => ipcRenderer.invoke(ipcChannels.settings.selectWtfBackupPath)
+		selectWtfBackupPath: () => ipcRenderer.invoke(ipcChannels.settings.selectWtfBackupPath),
+		addClient: () => ipcRenderer.invoke(ipcChannels.settings.addClient),
+		updateClient: (input: UpdateWowClientInput) =>
+			ipcRenderer.invoke(ipcChannels.settings.updateClient, input),
+		removeClient: (input: WowClientIdInput) =>
+			ipcRenderer.invoke(ipcChannels.settings.removeClient, input),
+		selectClient: (input: WowClientIdInput) =>
+			ipcRenderer.invoke(ipcChannels.settings.selectClient, input),
+		selectAddonStorePath: () => ipcRenderer.invoke(ipcChannels.settings.selectAddonStorePath),
+		addAddonSourcePath: () => ipcRenderer.invoke(ipcChannels.settings.addAddonSourcePath),
+		removeAddonSourcePath: (input: AddonSourcePathInput) =>
+			ipcRenderer.invoke(ipcChannels.settings.removeAddonSourcePath, input)
 	},
 	backup: {
 		listWtf: () => ipcRenderer.invoke(ipcChannels.backup.listWtf),
@@ -75,7 +91,10 @@ const api: LauncherApi = {
 		downloadFile: (input: ClientPatchFileInput) =>
 			ipcRenderer.invoke(ipcChannels.client.downloadFile, input),
 		downloadMissing: (input?: ClientPatchSourceInput) =>
-			ipcRenderer.invoke(ipcChannels.client.downloadMissing, input)
+			ipcRenderer.invoke(ipcChannels.client.downloadMissing, input),
+		listPatchTypes: () => ipcRenderer.invoke(ipcChannels.client.listPatchTypes),
+		detectPatchType: (input: WowClientIdInput) =>
+			ipcRenderer.invoke(ipcChannels.client.detectPatchType, input)
 	},
 	addons: {
 		list: () => ipcRenderer.invoke(ipcChannels.addons.list),
@@ -87,13 +106,16 @@ const api: LauncherApi = {
 			ipcRenderer.on(ipcChannels.progress.addons, wrapped)
 			return () => ipcRenderer.removeListener(ipcChannels.progress.addons, wrapped)
 		},
-		install: (input: AddonActionInput) => ipcRenderer.invoke(ipcChannels.addons.install, input),
+		install: (input: AddonInstallInput) =>
+			ipcRenderer.invoke(ipcChannels.addons.install, input),
 		delete: (input: AddonActionInput) => ipcRenderer.invoke(ipcChannels.addons.delete, input),
 		updateAll: () => ipcRenderer.invoke(ipcChannels.addons.updateAll),
 		addCustom: (input: AddCustomAddonInput) =>
 			ipcRenderer.invoke(ipcChannels.addons.addCustom, input),
 		exportCustom: () => ipcRenderer.invoke(ipcChannels.addons.exportCustom),
-		importCustom: () => ipcRenderer.invoke(ipcChannels.addons.importCustom)
+		importCustom: () => ipcRenderer.invoke(ipcChannels.addons.importCustom),
+		setClients: (input: AddonSetClientsInput) =>
+			ipcRenderer.invoke(ipcChannels.addons.setClients, input)
 	},
 	mining: {
 		getState: () => ipcRenderer.invoke(ipcChannels.mining.getState),

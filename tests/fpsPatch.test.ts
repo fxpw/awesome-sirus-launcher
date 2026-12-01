@@ -10,6 +10,7 @@ import {
 	fpsPatchSourceUrls,
 	orderFpsPatchSourceUrls
 } from '../src/core/fpsPatch/fpsPatch'
+import { defaultLauncherSettings } from '../src/core/settings/launcherSettings'
 import {
 	createFpsPatchService,
 	type DownloadFile,
@@ -409,14 +410,8 @@ async function hashTestFile(filePath: string): Promise<string> {
 
 function createMemorySettingsStore(patch: Partial<LauncherSettings>): SettingsStore {
 	const settings: LauncherSettings = {
-		wowPath: '',
-		wtfBackupPath: '',
-		closeOnLaunch: false,
+		...defaultLauncherSettings,
 		checkClientBeforeLaunch: true,
-		autoUpdateAddons: false,
-		allowPrereleaseUpdates: false,
-		githubProxyEnabled: false,
-		githubProxyUrl: '',
 		...patch
 	}
 
@@ -426,6 +421,10 @@ function createMemorySettingsStore(patch: Partial<LauncherSettings>): SettingsSt
 		},
 		async save(nextPatch) {
 			Object.assign(settings, nextPatch)
+			return settings
+		},
+		async update(mutator) {
+			Object.assign(settings, mutator(settings))
 			return settings
 		}
 	}

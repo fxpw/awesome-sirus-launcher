@@ -1,7 +1,7 @@
 <script setup lang="ts">
 withDefaults(
 	defineProps<{
-		variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'icon'
+		variant?: 'primary' | 'secondary' | 'danger' | 'ghost' | 'icon' | 'accent'
 		disabled?: boolean
 	}>(),
 	{
