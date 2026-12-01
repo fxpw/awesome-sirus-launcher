@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { defaultLauncherSettings } from '../src/core/settings/launcherSettings'
 import { createGameLaunchService } from '../src/main/launcher/gameLaunchService'
 import type { SettingsStore } from '../src/main/settings/fileSettingsStore'
 import type { LauncherSettings } from '../src/shared/contracts'
@@ -72,14 +73,8 @@ describe('game launch service', () => {
 
 function createMemorySettingsStore(patch: Partial<LauncherSettings>): SettingsStore {
 	const settings: LauncherSettings = {
-		wowPath: '',
-		wtfBackupPath: '',
-		closeOnLaunch: false,
+		...defaultLauncherSettings,
 		checkClientBeforeLaunch: true,
-		autoUpdateAddons: false,
-		allowPrereleaseUpdates: false,
-		githubProxyEnabled: false,
-		githubProxyUrl: '',
 		...patch
 	}
 
@@ -89,6 +84,10 @@ function createMemorySettingsStore(patch: Partial<LauncherSettings>): SettingsSt
 		},
 		async save(nextPatch) {
 			Object.assign(settings, nextPatch)
+			return settings
+		},
+		async update(mutator) {
+			Object.assign(settings, mutator(settings))
 			return settings
 		}
 	}

@@ -27,7 +27,11 @@ export interface WtfBackupService {
 export function createWtfBackupService(settingsStore: SettingsStore): WtfBackupService {
 	async function getBackupsDir(): Promise<string> {
 		const settings = await settingsStore.get()
-		const backupsDir = resolveWtfBackupsDir(settings.wowPath, settings.wtfBackupPath)
+		const backupsDir = resolveWtfBackupsDir(
+			settings.wowPath,
+			settings.wtfBackupPath,
+			settings.activeClientId
+		)
 		if (!backupsDir) {
 			throw new Error('Сначала укажите папку WoW или выберите папку для бекапов WTF')
 		}

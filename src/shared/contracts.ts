@@ -16,7 +16,14 @@ export const ipcChannels = {
 		get: 'settings:get',
 		save: 'settings:save',
 		selectWowPath: 'settings:select-wow-path',
-		selectWtfBackupPath: 'settings:select-wtf-backup-path'
+		selectWtfBackupPath: 'settings:select-wtf-backup-path',
+		addClient: 'settings:add-client',
+		updateClient: 'settings:update-client',
+		removeClient: 'settings:remove-client',
+		selectClient: 'settings:select-client',
+		selectAddonStorePath: 'settings:select-addon-store-path',
+		addAddonSourcePath: 'settings:add-addon-source-path',
+		removeAddonSourcePath: 'settings:remove-addon-source-path'
 	},
 	backup: {
 		listWtf: 'backup:list-wtf',
@@ -42,7 +49,9 @@ export const ipcChannels = {
 		cancelCheck: 'client:cancel-check',
 		clearCheckCache: 'client:clear-check-cache',
 		downloadFile: 'client:download-file',
-		downloadMissing: 'client:download-missing'
+		downloadMissing: 'client:download-missing',
+		listPatchTypes: 'client:list-patch-types',
+		detectPatchType: 'client:detect-patch-type'
 	},
 	addons: {
 		list: 'addons:list',
@@ -52,7 +61,8 @@ export const ipcChannels = {
 		updateAll: 'addons:update-all',
 		addCustom: 'addons:add-custom',
 		exportCustom: 'addons:export-custom',
-		importCustom: 'addons:import-custom'
+		importCustom: 'addons:import-custom',
+		setClients: 'addons:set-clients'
 	},
 	progress: {
 		clientCheck: 'progress:client-check',
@@ -79,6 +89,14 @@ export const clientPatchSourceUrls = [
 	'https://sirus.world/api/client/patches'
 ] as const
 
+export const clientPatchListSourceUrls = [
+	'https://s-patches.pro/api/client/list',
+	'https://s-patches.ru/api/client/list',
+	'https://sirus.world/api/client/list'
+] as const
+
+export const defaultClientPatchListType = 'LIVE'
+
 export interface AppInfo {
 	name: string
 	version: string
@@ -104,8 +122,17 @@ export interface GitHubConnectionCheck {
 	checkedAt: string
 }
 
+export interface WowClient {
+	id: string
+	name: string
+	path: string
+	patchListType: string
+}
+
 export interface LauncherSettings {
 	wowPath: string
+	clients: WowClient[]
+	activeClientId: string
 	wtfBackupPath: string
 	closeOnLaunch: boolean
 	checkClientBeforeLaunch: boolean
@@ -113,9 +140,40 @@ export interface LauncherSettings {
 	allowPrereleaseUpdates: boolean
 	githubProxyEnabled: boolean
 	githubProxyUrl: string
+	addonLinksEnabled: boolean
+	addonStorePath: string
+	addonSourcePaths: string[]
 }
 
-export type LauncherSettingsPatch = Partial<LauncherSettings>
+export type LauncherSettingsPatch = Partial<
+	Omit<LauncherSettings, 'clients' | 'activeClientId' | 'addonSourcePaths'>
+>
+
+export interface WowClientIdInput {
+	clientId: string
+}
+
+export interface UpdateWowClientInput {
+	clientId: string
+	name?: string
+	patchListType?: string
+}
+
+export interface AddonSourcePathInput {
+	path: string
+}
+
+export interface ClientPatchListType {
+	type: string
+	name: string
+	releaseAt?: string
+}
+
+export interface ClientPatchTypesResult {
+	loadedAt: string
+	sourceUrl?: string
+	types: ClientPatchListType[]
+}
 
 export interface WowPathValidation {
 	wowPath: string
@@ -250,7 +308,7 @@ export interface GameLaunchResult {
 	executablePath: string
 }
 
-export type ClientPatchFileStatus = 'ok' | 'missing' | 'outdated'
+export type ClientPatchFileStatus = 'ok' | 'missing' | 'outdated' | 'obsolete'
 
 export interface ClientPatchCheckFile {
 	fileName: string
@@ -278,6 +336,7 @@ export interface ClientPatchManifestResult {
 	loadedAt: string
 	sourceUrl: string
 	availableSourceUrls: string[]
+	patchListType: string
 	total: number
 	files: ClientPatchManifestFile[]
 }
@@ -286,10 +345,12 @@ export interface ClientCheckResult {
 	checkedAt: string
 	sourceUrl: string
 	availableSourceUrls: string[]
+	patchListType: string
 	total: number
 	ok: number
 	missing: number
 	outdated: number
+	obsolete: number
 	files: ClientPatchCheckFile[]
 }
 
@@ -312,6 +373,7 @@ export interface ClientPatchDownloadAllResult {
 	downloadedAt: string
 	total: number
 	files: ClientPatchCheckFile[]
+	deletedFiles: string[]
 }
 
 export type ClientCheckProgressPhase = 'checking' | 'completed'
@@ -326,8 +388,9 @@ export interface ClientCheckProgress {
 	sourceUrl?: string
 }
 
-export type AddonCatalogSource = 'community' | 'sirus' | 'custom'
-export type AddonStatus = 'not-installed' | 'installed' | 'outdated' | 'manual-git' | 'unknown'
+export type AddonCatalogSource = 'community' | 'sirus' | 'custom' | 'local'
+export type AddonStatus =
+	'not-installed' | 'installed' | 'outdated' | 'manual-git' | 'linked' | 'unknown'
 
 export interface AddonCatalogEntry {
 	id: string
@@ -345,6 +408,15 @@ export interface AddonCatalogEntry {
 	bugReportUrl?: string
 	author?: string
 	category?: string
+	localPath?: string
+}
+
+export type AddonClientLinkState =
+	'linked' | 'partial' | 'missing' | 'copy' | 'external' | 'broken' | 'unavailable'
+
+export interface AddonClientLink {
+	clientId: string
+	state: AddonClientLinkState
 }
 
 export interface AddonSummary extends AddonCatalogEntry {
@@ -354,6 +426,8 @@ export interface AddonSummary extends AddonCatalogEntry {
 	installedFolders: string[]
 	missingFolders: string[]
 	gitFolders: string[]
+	linkedFolders: string[]
+	clientLinks: AddonClientLink[]
 	error?: string
 }
 
@@ -363,6 +437,7 @@ export interface AddonsListResult {
 	community: number
 	sirus: number
 	custom: number
+	local: number
 	addons: AddonSummary[]
 }
 
@@ -370,11 +445,36 @@ export interface AddonActionInput {
 	addonId: string
 }
 
+export interface AddonInstallInput {
+	addonId: string
+	clientIds?: string[]
+}
+
 export interface AddonInstallResult {
 	installedAt: string
 	addon: AddonSummary
 	installedFolders: string[]
 	skippedGitFolders: string[]
+	linkedClientIds: string[]
+}
+
+export interface AddonSetClientsInput {
+	addonId: string
+	clientIds: string[]
+	replace?: boolean
+}
+
+export interface AddonClientLinkSkip {
+	clientId: string
+	reason: string
+}
+
+export interface AddonSetClientsResult {
+	updatedAt: string
+	addon: AddonSummary
+	linkedClientIds: string[]
+	unlinkedClientIds: string[]
+	skipped: AddonClientLinkSkip[]
 }
 
 export interface AddonDeleteResult {
@@ -467,6 +567,13 @@ export interface LauncherApi {
 		save(patch: LauncherSettingsPatch): Promise<LauncherSettings>
 		selectWowPath(): Promise<LauncherSettings>
 		selectWtfBackupPath(): Promise<LauncherSettings>
+		addClient(): Promise<LauncherSettings>
+		updateClient(input: UpdateWowClientInput): Promise<LauncherSettings>
+		removeClient(input: WowClientIdInput): Promise<LauncherSettings>
+		selectClient(input: WowClientIdInput): Promise<LauncherSettings>
+		selectAddonStorePath(): Promise<LauncherSettings>
+		addAddonSourcePath(): Promise<LauncherSettings>
+		removeAddonSourcePath(input: AddonSourcePathInput): Promise<LauncherSettings>
 	}
 	backup: {
 		listWtf(): Promise<WtfBackupSummary[]>
@@ -494,17 +601,20 @@ export interface LauncherApi {
 		clearCheckCache(): Promise<void>
 		downloadFile(input: ClientPatchFileInput): Promise<ClientPatchDownloadResult>
 		downloadMissing(input?: ClientPatchSourceInput): Promise<ClientPatchDownloadAllResult>
+		listPatchTypes(): Promise<ClientPatchTypesResult>
+		detectPatchType(input: WowClientIdInput): Promise<LauncherSettings>
 	}
 	addons: {
 		list(): Promise<AddonsListResult>
 		check(): Promise<AddonsListResult>
 		onProgress(listener: (progress: AddonProgress) => void): () => void
-		install(input: AddonActionInput): Promise<AddonInstallResult>
+		install(input: AddonInstallInput): Promise<AddonInstallResult>
 		delete(input: AddonActionInput): Promise<AddonDeleteResult>
 		updateAll(): Promise<AddonsUpdateAllResult>
 		addCustom(input: AddCustomAddonInput): Promise<AddonsListResult>
 		exportCustom(): Promise<CustomAddonsTransferResult | undefined>
 		importCustom(): Promise<CustomAddonsTransferResult | undefined>
+		setClients(input: AddonSetClientsInput): Promise<AddonSetClientsResult>
 	}
 	mining: {
 		getState(): Promise<MiningState>

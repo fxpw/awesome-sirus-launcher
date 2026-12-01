@@ -18,12 +18,12 @@ There is no router: `src/renderer/pages/DashboardPage.vue` is the single page an
 Current sections:
 
 - Dashboard: client path, client check, addons and backup status, launcher update and game launch (account, token and language live in the header).
-- Addons: installed/available addons, versions, install/update/remove actions.
-- Client check: MD5 check status, changed files, check progress and stop.
+- Addons: installed/available addons, versions, install/update/remove actions; in junction mode a per-addon client summary and a dialog to choose clients, plus a table of local addons.
+- Client check: active client and its patch type, MD5 check status, changed and obsolete files, check progress and stop.
 - FPS Patch: installed status and install/reinstall/delete actions.
 - WTF: create, restore, delete, and inspect `WTF` backups.
 - Mining: optional external miner with explicit consent (to be replaced by Sidequest).
-- Settings: WoW path, backup folder, GitHub connection and token, launch behavior.
+- Settings: WoW clients (name, folder, patch type, active), backup folder, junction mode with the addon store and local addon folders, GitHub connection and token, launch behavior.
 - Thanks: authors support tab.
 
 There is no Logs view; technical details stay in main-process console logs.

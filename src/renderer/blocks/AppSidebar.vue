@@ -1,5 +1,15 @@
 <script setup lang="ts">
-import { ExternalLink } from '@lucide/vue'
+import {
+	Archive,
+	ExternalLink,
+	Gauge,
+	HandHeart,
+	LayoutDashboard,
+	Pickaxe,
+	Puzzle,
+	SearchCheck,
+	Settings
+} from '@lucide/vue'
 import { launcherReleasesUrl, type AppInfo } from '@shared/contracts'
 import { useLocale } from '@renderer/composables/useLocale'
 
@@ -15,20 +25,20 @@ defineEmits<{
 const { t } = useLocale()
 
 const navItems = [
-	{ id: 'dashboard', label: 'nav.dashboard' },
-	{ id: 'addons', label: 'nav.addons' },
-	{ id: 'client', label: 'nav.client' },
-	{ id: 'patch', label: 'nav.patch' },
-	{ id: 'wtf', label: 'nav.wtf' },
-	{ id: 'mining', label: 'nav.mining' },
-	{ id: 'settings', label: 'nav.settings' },
-	{ id: 'thanks', label: 'nav.thanks' }
+	{ id: 'dashboard', label: 'nav.dashboard', icon: LayoutDashboard },
+	{ id: 'addons', label: 'nav.addons', icon: Puzzle },
+	{ id: 'client', label: 'nav.client', icon: SearchCheck },
+	{ id: 'patch', label: 'nav.patch', icon: Gauge },
+	{ id: 'wtf', label: 'nav.wtf', icon: Archive },
+	{ id: 'mining', label: 'nav.mining', icon: Pickaxe },
+	{ id: 'settings', label: 'nav.settings', icon: Settings },
+	{ id: 'thanks', label: 'nav.thanks', icon: HandHeart }
 ] as const
 </script>
 
 <template>
 	<aside class="sidebar">
-		<div>
+		<div class="sidebar__brand">
 			<p class="eyebrow">{{ t('app.eyebrow') }}</p>
 			<h1>{{ t('app.title') }}</h1>
 		</div>
@@ -41,6 +51,7 @@ const navItems = [
 				type="button"
 				@click="$emit('navigate', item.id)"
 			>
+				<component :is="item.icon" :size="17" aria-hidden="true" />
 				{{ t(item.label) }}
 			</button>
 		</nav>
@@ -55,7 +66,7 @@ const navItems = [
 			<span class="version">
 				{{ t('app.versionToken', { name: appInfo.name, version: appInfo.version }) }}
 			</span>
-			<ExternalLink :size="14" aria-hidden="true" />
+			<ExternalLink :size="13" aria-hidden="true" />
 		</a>
 	</aside>
 </template>

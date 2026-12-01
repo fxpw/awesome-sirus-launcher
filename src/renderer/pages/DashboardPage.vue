@@ -9,6 +9,7 @@ import type {
 	ClientCheckResult,
 	ClientCheckProgress,
 	ClientPatchFileInput,
+	ClientPatchListType,
 	ClientPatchManifestResult,
 	FpsPatchStatus,
 	GitHubTokenStatus,
@@ -16,16 +17,20 @@ import type {
 	LauncherSettingsPatch,
 	MiningConfigInput,
 	MiningState,
+	UpdateWowClientInput,
+	WowClient,
 	WowPathValidation,
 	WtfBackupSummary
 } from '@shared/contracts'
 import { clientPatchSourceUrls } from '@shared/contracts'
 import AccountModal from '@renderer/elements/AccountModal.vue'
+import AddonLinksSettingsForm from '@renderer/elements/AddonLinksSettingsForm.vue'
 import AddonsPanel from '@renderer/elements/AddonsPanel.vue'
 import DashboardFooter from '@renderer/blocks/DashboardFooter.vue'
 import AppSidebar from '@renderer/blocks/AppSidebar.vue'
 import ClientCheckPanel from '@renderer/elements/ClientCheckPanel.vue'
 import ClientPathModal from '@renderer/elements/ClientPathModal.vue'
+import ClientsPanel from '@renderer/elements/ClientsPanel.vue'
 import DashboardHeader from '@renderer/blocks/DashboardHeader.vue'
 import DashboardOverviewPanel from '@renderer/elements/DashboardOverviewPanel.vue'
 import FpsPatchPanel from '@renderer/elements/FpsPatchPanel.vue'
@@ -35,12 +40,18 @@ import GitHubTokenModal from '@renderer/elements/GitHubTokenModal.vue'
 import LaunchBehaviorForm from '@renderer/elements/LaunchBehaviorForm.vue'
 import MiningPanel from '@renderer/elements/MiningPanel.vue'
 import ThanksPanel from '@renderer/elements/ThanksPanel.vue'
-import WowPathForm from '@renderer/elements/WowPathForm.vue'
 import WtfBackupPathForm from '@renderer/elements/WtfBackupPathForm.vue'
 import WtfBackupPanel from '@renderer/elements/WtfBackupPanel.vue'
 import { launcherApi } from '@renderer/api/launcherApi'
 import { useLocale } from '@renderer/composables/useLocale'
-import { createClientFileKey } from '@renderer/shared/clientPatchFiles'
+import { createAddonListKey } from '@renderer/shared/addonClientLinks'
+import { countClientProblems, createClientFileKey } from '@renderer/shared/clientPatchFiles'
+import {
+	getActiveClient,
+	getClientStateKey,
+	getPatchTypeLabel,
+	resolveWtfBackupDisplayPath
+} from '@renderer/shared/clients'
 import { getUserErrorMessage } from '@renderer/shared/errors'
 import type { MessageKey } from '@renderer/shared/i18n'
 
@@ -76,7 +87,10 @@ const appUpdateInstalling = ref(false)
 const githubTokenStatus = ref<GitHubTokenStatus>({ configured: false })
 const accounts = ref<AccountListResult>({ accounts: [] })
 const settings = ref<LauncherSettings | null>(null)
-const wowPath = ref('')
+const wowPath = computed(() => settings.value?.wowPath ?? '')
+const patchTypes = ref<ClientPatchListType[]>([])
+const detectingClientId = ref('')
+const clientSwitching = ref(false)
 const wtfBackupPath = ref('')
 const wowValidation = ref<WowPathValidation | null>(null)
 const backups = ref<WtfBackupSummary[]>([])
@@ -94,6 +108,7 @@ const clientClearingCache = ref(false)
 const clientDownloadingKey = ref('')
 const clientDownloadingAll = ref(false)
 const addonChecking = ref(false)
+const addonsBusy = ref(false)
 const addonCheckResult = ref<AddonsListResult | null>(null)
 const miningState = ref<MiningState | null>(null)
 const miningWorking = ref(false)
@@ -118,18 +133,10 @@ let removeClientCheckProgressListener: (() => void) | undefined
 const { t } = useLocale()
 
 const latestBackup = computed(() => backups.value[0] ?? null)
-const effectiveWtfBackupPath = computed(() => {
-	if (!settings.value) return ''
-	if (settings.value.wtfBackupPath.trim()) return settings.value.wtfBackupPath
-	if (!wowPath.value.trim()) return ''
-	const base = wowPath.value.replace(/[/\\]+$/, '')
-	return `${base}\\wtf_backup`
-})
+const effectiveWtfBackupPath = computed(() => resolveWtfBackupDisplayPath(settings.value))
 const activeTitle = computed(() => t(sectionTitleKeys[activeSection.value]))
 const activeEyebrow = computed(() => t(sectionEyebrowKeys[activeSection.value]))
-const clientProblemCount = computed(
-	() => (clientCheckResult.value?.missing ?? 0) + (clientCheckResult.value?.outdated ?? 0)
-)
+const clientProblemCount = computed(() => countClientProblems(clientCheckResult.value))
 const addonUpdateCount = computed(
 	() => addonCheckResult.value?.addons.filter((addon) => addon.status === 'outdated').length ?? 0
 )
@@ -152,6 +159,7 @@ const footerStatusText = computed(() => {
 	if (clientDownloadingKey.value) return t('footer.status.clientDownloadingOne')
 	if (clientChecking.value) return t('footer.status.clientChecking')
 	if (clientManifestLoading.value) return t('footer.status.clientManifest')
+	if (detectingClientId.value) return t('footer.status.detectingPatchType')
 	if (fpsPatchInstalling.value) return t('footer.status.fpsPatch')
 	if (appUpdateInstalling.value) return t('footer.status.appUpdateInstalling')
 	if (appUpdateChecking.value) return t('footer.status.appUpdateChecking')
@@ -182,7 +190,23 @@ const footerStatusText = computed(() => {
 	return t('footer.status.idle')
 })
 const shouldShowClientPathModal = computed(
-	() => settings.value !== null && settings.value.wowPath.trim().length === 0
+	() => settings.value !== null && settings.value.clients.length === 0
+)
+const activeClient = computed(() => getActiveClient(settings.value))
+const addonListKey = computed(() => createAddonListKey(settings.value))
+const clientBusy = computed(
+	() =>
+		clientChecking.value ||
+		clientManifestLoading.value ||
+		clientDownloadingAll.value ||
+		Boolean(clientDownloadingKey.value) ||
+		Boolean(detectingClientId.value) ||
+		clientSwitching.value ||
+		fpsPatchInstalling.value ||
+		wtfBackupCreating.value ||
+		addonChecking.value ||
+		addonsBusy.value ||
+		gameLaunching.value
 )
 
 onMounted(async () => {
@@ -210,7 +234,6 @@ onMounted(async () => {
 			reloadBackups(),
 			launcherApi.settings.get().then((value) => {
 				settings.value = value
-				wowPath.value = value.wowPath
 				wtfBackupPath.value = value.wtfBackupPath
 			})
 		])
@@ -258,26 +281,105 @@ async function validateWowPath(): Promise<void> {
 }
 
 function selectWowPath(): Promise<void> {
-	return runAction('wow.selectError', async () => {
-		settings.value = await launcherApi.settings.selectWowPath()
-		wowPath.value = settings.value.wowPath
-		wtfBackupPath.value = settings.value.wtfBackupPath
-		fpsPatchStatus.value = await launcherApi.fpsPatch.getStatus()
-		if (wowPath.value) await validateWowPath()
-		await reloadBackups()
+	return runAction(
+		'wow.selectError',
+		async () => {
+			await applySettings(await launcherApi.settings.selectWowPath())
+		},
+		clientSwitching
+	)
+}
+
+async function applySettings(next: LauncherSettings): Promise<boolean> {
+	const clientChanged = getClientStateKey(settings.value) !== getClientStateKey(next)
+	settings.value = next
+	if (!clientChanged) return false
+	clientSwitching.value = true
+	try {
+		await reloadClientState()
+	} finally {
+		clientSwitching.value = false
+	}
+	return true
+}
+
+async function reloadClientState(): Promise<void> {
+	clientPatchManifest.value = null
+	clientCheckResult.value = null
+	clientCheckProgress.value = null
+	addonCheckResult.value = null
+	wowValidation.value = null
+	if (wowPath.value) await validateWowPath()
+	await reloadBackups()
+	fpsPatchStatus.value = await launcherApi.fpsPatch.getStatus()
+	if (activeSection.value === 'client') await loadClientManifest()
+}
+
+function addClient(): Promise<void> {
+	return runAction(
+		'clients.addError',
+		async () => {
+			if (await applySettings(await launcherApi.settings.addClient())) {
+				notice.value = t('clients.selected', { name: activeClient.value?.name ?? '' })
+			}
+		},
+		clientSwitching
+	)
+}
+
+function selectClient(clientId: string): Promise<void> {
+	return runAction(
+		'clients.selectError',
+		async () => {
+			await applySettings(await launcherApi.settings.selectClient({ clientId }))
+			notice.value = t('clients.selected', { name: activeClient.value?.name ?? '' })
+		},
+		clientSwitching
+	)
+}
+
+function updateClient(input: UpdateWowClientInput): Promise<void> {
+	return runAction('clients.saveError', async () => {
+		await applySettings(await launcherApi.settings.updateClient(input))
+		notice.value = t('clients.saved')
 	})
 }
 
-function saveWowPath(): Promise<void> {
-	return runAction('wow.saveError', async () => {
-		settings.value = await launcherApi.settings.save({ wowPath: wowPath.value })
-		wowPath.value = settings.value.wowPath
-		wtfBackupPath.value = settings.value.wtfBackupPath
-		await validateWowPath()
-		fpsPatchStatus.value = await launcherApi.fpsPatch.getStatus()
-		await reloadBackups()
-		notice.value = t('wow.saved')
+async function detectClientPatchType(clientId: string): Promise<void> {
+	detectingClientId.value = clientId
+	await runAction('clients.detectError', async () => {
+		const next = await launcherApi.client.detectPatchType({ clientId })
+		await applySettings(next)
+		const type = next.clients.find((client) => client.id === clientId)?.patchListType ?? ''
+		notice.value = t('clients.detected', { type: getPatchTypeLabel(type, t) })
 	})
+	detectingClientId.value = ''
+}
+
+async function removeClient(client: WowClient): Promise<void> {
+	if (!confirm(t('clients.removeConfirm', { name: client.name }))) return
+
+	await runAction(
+		'clients.removeError',
+		async () => {
+			await applySettings(await launcherApi.settings.removeClient({ clientId: client.id }))
+			notice.value = t('clients.removed', { name: client.name })
+		},
+		clientSwitching
+	)
+}
+
+async function loadPatchTypes(): Promise<void> {
+	try {
+		patchTypes.value = (await launcherApi.client.listPatchTypes()).types
+	} catch (err) {
+		error.value = getUserErrorMessage(err, t('clients.patchTypesError'))
+	}
+}
+
+async function syncActivePatchType(patchListType: string): Promise<void> {
+	if (activeClient.value?.patchListType === patchListType) return
+	settings.value = await launcherApi.settings.get().catch(() => settings.value)
 }
 
 function selectWtfBackupPath(): Promise<void> {
@@ -554,6 +656,7 @@ async function checkClient(): Promise<void> {
 			})
 			selectedClientPatchSourceUrl.value = clientPatchManifest.value.sourceUrl
 		}
+		await syncActivePatchType(clientCheckResult.value.patchListType)
 		notice.value = t('clientCheck.checked')
 	} catch (err) {
 		const message = getUserErrorMessage(err, t('clientCheck.error'))
@@ -590,6 +693,7 @@ function loadClientManifest(): Promise<void> {
 				sourceUrl: selectedClientPatchSourceUrl.value
 			})
 			selectedClientPatchSourceUrl.value = clientPatchManifest.value.sourceUrl
+			await syncActivePatchType(clientPatchManifest.value.patchListType)
 			notice.value = t('clientCheck.loaded')
 		},
 		clientManifestLoading
@@ -613,8 +717,13 @@ async function downloadClientFile(input: ClientPatchFileInput): Promise<void> {
 	clientDownloadingKey.value = ''
 }
 
-function downloadMissingClientFiles(): Promise<void> {
-	return runAction(
+async function downloadMissingClientFiles(): Promise<void> {
+	const obsolete = clientCheckResult.value?.obsolete ?? 0
+	if (obsolete > 0 && !confirm(t('clientCheck.deleteObsoleteConfirm', { count: obsolete }))) {
+		return
+	}
+
+	await runAction(
 		'clientCheck.downloadError',
 		async () => {
 			clientCheckProgress.value = null
@@ -625,7 +734,10 @@ function downloadMissingClientFiles(): Promise<void> {
 				sourceUrl: selectedClientPatchSourceUrl.value
 			})
 			selectedClientPatchSourceUrl.value = clientCheckResult.value.sourceUrl
-			notice.value = t('clientCheck.downloadedAll', { total: result.total })
+			notice.value = t('clientCheck.downloadedAll', {
+				total: result.total,
+				deleted: result.deletedFiles.length
+			})
 		},
 		clientDownloadingAll
 	)
@@ -638,6 +750,9 @@ function navigate(section: string): void {
 	if (activeSection.value === 'client' && !clientPatchManifest.value) {
 		void loadClientManifest()
 	}
+	if (activeSection.value === 'settings' && patchTypes.value.length === 0) {
+		void loadPatchTypes()
+	}
 }
 
 async function checkAddons(): Promise<void> {
@@ -649,10 +764,12 @@ async function scanAddonsOnStartup(): Promise<void> {
 	await runAddonCheck()
 	if (!settings.value?.autoUpdateAddons || addonUpdateCount.value === 0) return
 
+	const listKey = addonListKey.value
 	addonChecking.value = true
 	try {
 		const result = await launcherApi.addons.updateAll()
 		const checked = await launcherApi.addons.check()
+		if (listKey !== addonListKey.value) return
 		addonCheckResult.value = checked
 		const failedUpdates = result.skipped.filter((addon) => Boolean(addon.error)).length
 		const failedChecks = checked.addons.filter((addon) => Boolean(addon.error)).length
@@ -673,9 +790,11 @@ async function scanAddonsOnStartup(): Promise<void> {
 }
 
 async function runAddonCheck(): Promise<void> {
+	const listKey = addonListKey.value
 	addonChecking.value = true
 	try {
 		const result = await launcherApi.addons.check()
+		if (listKey !== addonListKey.value) return
 		addonCheckResult.value = result
 		const failed = result.addons.filter((addon) => Boolean(addon.error)).length
 		notice.value = failed ? '' : t('footer.status.addonsChecked', { total: result.total })
@@ -697,6 +816,11 @@ function selectClientPatchSource(sourceUrl: string): void {
 function updateAddonCheckResult(result: AddonsListResult): void {
 	addonCheckResult.value = result
 	notice.value = ''
+}
+
+function applyAddonLinkSettings(next: LauncherSettings): void {
+	if (createAddonListKey(next) !== addonListKey.value) addonCheckResult.value = null
+	settings.value = next
 }
 
 function saveMiningConfig(patch: MiningConfigInput): Promise<void> {
@@ -765,12 +889,16 @@ async function refreshMiningState(): Promise<void> {
 		<DashboardHeader
 			:accounts="accounts"
 			:github-token-status="githubTokenStatus"
+			:settings="settings"
+			:client-switch-disabled="clientBusy"
 			:title="activeTitle"
 			:eyebrow="activeEyebrow"
 			@open-token="tokenModalOpen = true"
 			@open-account="accountModalOpen = true"
 			@select-account="selectAccount"
 			@delete-account="deleteAccount"
+			@select-client="selectClient"
+			@add-client="addClient"
 		/>
 
 		<AppSidebar :app-info="appInfo" :active-section="activeSection" @navigate="navigate" />
@@ -780,6 +908,7 @@ async function refreshMiningState(): Promise<void> {
 				<div :key="activeSection" class="workspace-section">
 					<DashboardOverviewPanel
 						v-if="activeSection === 'dashboard'"
+						:client="activeClient"
 						:wow-validation="wowValidation"
 						:fps-patch-status="fpsPatchStatus"
 						:client-check-result="clientCheckResult"
@@ -795,6 +924,7 @@ async function refreshMiningState(): Promise<void> {
 						:installing-fps-patch="fpsPatchInstalling"
 						:creating-backup="wtfBackupCreating"
 						:launching-game="gameLaunching"
+						:client-switch-disabled="clientBusy"
 						@select-wow-path="selectWowPath"
 						@launch-game="launchGame"
 						@install-fps-patch="installFpsPatch"
@@ -812,12 +942,15 @@ async function refreshMiningState(): Promise<void> {
 						v-else-if="activeSection === 'addons'"
 						:addon-result="addonCheckResult"
 						:checking-external="addonChecking"
+						:settings="settings"
 						@checked="updateAddonCheckResult"
+						@busy="addonsBusy = $event"
 						@open-settings="navigate('settings')"
 					/>
 
 					<ClientCheckPanel
 						v-else-if="activeSection === 'client'"
+						:client="activeClient"
 						:manifest="clientPatchManifest"
 						:result="clientCheckResult"
 						:source-urls="clientPatchSourceUrls"
@@ -872,23 +1005,36 @@ async function refreshMiningState(): Promise<void> {
 					<ThanksPanel v-else-if="activeSection === 'thanks'" />
 
 					<template v-else>
-						<WowPathForm
-							v-model:wow-path="wowPath"
+						<ClientsPanel
+							v-if="settings"
+							:settings="settings"
+							:patch-types="patchTypes"
 							:validation="wowValidation"
+							:busy="clientBusy"
 							:error="error"
 							:notice="notice"
-							@select="selectWowPath"
-							@save="saveWowPath"
+							@add="addClient"
+							@select="selectClient"
+							@update="updateClient"
+							@detect="detectClientPatchType"
+							@remove="removeClient"
+							@select-folder="selectWowPath"
 						/>
 
 						<WtfBackupPathForm
 							v-model:wtf-backup-path="wtfBackupPath"
-							:wow-path="wowPath"
+							:backup-path="effectiveWtfBackupPath"
 							:error="error"
 							:notice="notice"
 							@select="selectWtfBackupPath"
 							@save="saveWtfBackupPath"
 							@reset="resetWtfBackupPath"
+						/>
+
+						<AddonLinksSettingsForm
+							v-if="settings"
+							:settings="settings"
+							@update="applyAddonLinkSettings"
 						/>
 
 						<LaunchBehaviorForm
@@ -936,13 +1082,7 @@ async function refreshMiningState(): Promise<void> {
 			@launch-game="launchGame"
 		/>
 
-		<ClientPathModal
-			v-if="shouldShowClientPathModal"
-			v-model:wow-path="wowPath"
-			:error="error"
-			@select="selectWowPath"
-			@save="saveWowPath"
-		/>
+		<ClientPathModal v-if="shouldShowClientPathModal" :error="error" @add="addClient" />
 
 		<GitHubTokenModal
 			v-if="tokenModalOpen"

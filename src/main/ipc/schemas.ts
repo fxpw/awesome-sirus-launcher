@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { isSafeAddonFolderName } from '@core/addons/addonLinks'
 import { parseGitHubProxyUrl } from '@core/github/githubProxy'
 
 export const voidInputSchema = z.undefined()
@@ -52,16 +53,49 @@ export const githubConnectionCheckSchema = z.object({
 
 const githubProxyUrlSchema = z.string().trim().max(2048, 'Адрес прокси слишком длинный')
 
+const wowClientSchema = z.object({
+	id: z.string(),
+	name: z.string(),
+	path: z.string(),
+	patchListType: z.string()
+})
+
 export const launcherSettingsSchema = z.object({
 	wowPath: z.string(),
+	clients: z.array(wowClientSchema),
+	activeClientId: z.string(),
 	wtfBackupPath: z.string(),
 	closeOnLaunch: z.boolean(),
 	checkClientBeforeLaunch: z.boolean(),
 	autoUpdateAddons: z.boolean(),
 	allowPrereleaseUpdates: z.boolean(),
 	githubProxyEnabled: z.boolean(),
-	githubProxyUrl: z.string()
+	githubProxyUrl: z.string(),
+	addonLinksEnabled: z.boolean(),
+	addonStorePath: z.string(),
+	addonSourcePaths: z.array(z.string())
 })
+
+const clientIdSchema = z.string().trim().min(1, 'Не выбран клиент')
+const clientPatchListTypeInputSchema = z
+	.string()
+	.trim()
+	.toUpperCase()
+	.regex(/^([A-Z0-9_-]{1,32})?$/, 'Некорректный тип клиента')
+
+export const wowClientIdInputSchema = z.object({ clientId: clientIdSchema }).strict()
+
+export const updateWowClientInputSchema = z
+	.object({
+		clientId: clientIdSchema,
+		name: z.string().trim().max(64, 'Название клиента длиннее 64 символов').optional(),
+		patchListType: clientPatchListTypeInputSchema.optional()
+	})
+	.strict()
+
+export const addonSourcePathInputSchema = z
+	.object({ path: z.string().trim().min(1, 'Не указана папка с аддонами') })
+	.strict()
 
 export const launcherSettingsPatchSchema = z
 	.object({
@@ -72,7 +106,9 @@ export const launcherSettingsPatchSchema = z
 		autoUpdateAddons: z.boolean().optional(),
 		allowPrereleaseUpdates: z.boolean().optional(),
 		githubProxyEnabled: z.boolean().optional(),
-		githubProxyUrl: githubProxyUrlSchema.optional()
+		githubProxyUrl: githubProxyUrlSchema.optional(),
+		addonLinksEnabled: z.boolean().optional(),
+		addonStorePath: z.string().optional()
 	})
 	.strict()
 	.superRefine((value, context) => {
@@ -210,7 +246,7 @@ export const gameLaunchResultSchema = z.object({
 	executablePath: z.string()
 })
 
-const clientPatchFileStatusSchema = z.enum(['ok', 'missing', 'outdated'])
+const clientPatchFileStatusSchema = z.enum(['ok', 'missing', 'outdated', 'obsolete'])
 
 const clientPatchCheckFileSchema = z.object({
 	fileName: z.string(),
@@ -238,6 +274,7 @@ export const clientPatchManifestResultSchema = z.object({
 	loadedAt: z.string(),
 	sourceUrl: z.string(),
 	availableSourceUrls: z.array(z.string()),
+	patchListType: z.string(),
 	total: z.number(),
 	files: z.array(clientPatchManifestFileSchema)
 })
@@ -246,11 +283,25 @@ export const clientCheckResultSchema = z.object({
 	checkedAt: z.string(),
 	sourceUrl: z.string(),
 	availableSourceUrls: z.array(z.string()),
+	patchListType: z.string(),
 	total: z.number(),
 	ok: z.number(),
 	missing: z.number(),
 	outdated: z.number(),
+	obsolete: z.number(),
 	files: z.array(clientPatchCheckFileSchema)
+})
+
+export const clientPatchTypesResultSchema = z.object({
+	loadedAt: z.string(),
+	sourceUrl: z.string().optional(),
+	types: z.array(
+		z.object({
+			type: z.string(),
+			name: z.string(),
+			releaseAt: z.string().optional()
+		})
+	)
 })
 
 export const clientPatchFileInputSchema = z
@@ -276,17 +327,23 @@ export const clientPatchDownloadResultSchema = z.object({
 export const clientPatchDownloadAllResultSchema = z.object({
 	downloadedAt: z.string(),
 	total: z.number(),
-	files: z.array(clientPatchCheckFileSchema)
+	files: z.array(clientPatchCheckFileSchema),
+	deletedFiles: z.array(z.string())
 })
 
-const addonCatalogSourceSchema = z.enum(['community', 'sirus', 'custom'])
+const addonCatalogSourceSchema = z.enum(['community', 'sirus', 'custom', 'local'])
 const addonStatusSchema = z.enum([
 	'not-installed',
 	'installed',
 	'outdated',
 	'manual-git',
+	'linked',
 	'unknown'
 ])
+const addonClientLinkSchema = z.object({
+	clientId: z.string(),
+	state: z.enum(['linked', 'partial', 'missing', 'copy', 'external', 'broken', 'unavailable'])
+})
 
 export const addonCatalogEntrySchema = z.object({
 	id: z.string(),
@@ -303,7 +360,8 @@ export const addonCatalogEntrySchema = z.object({
 	forumUrl: z.string().optional(),
 	bugReportUrl: z.string().optional(),
 	author: z.string().optional(),
-	category: z.string().optional()
+	category: z.string().optional(),
+	localPath: z.string().optional()
 })
 
 const addonSummarySchema = addonCatalogEntrySchema.extend({
@@ -313,6 +371,8 @@ const addonSummarySchema = addonCatalogEntrySchema.extend({
 	installedFolders: z.array(z.string()),
 	missingFolders: z.array(z.string()),
 	gitFolders: z.array(z.string()),
+	linkedFolders: z.array(z.string()),
+	clientLinks: z.array(addonClientLinkSchema),
 	error: z.string().optional()
 })
 
@@ -322,6 +382,7 @@ export const addonsListResultSchema = z.object({
 	community: z.number(),
 	sirus: z.number(),
 	custom: z.number(),
+	local: z.number(),
 	addons: z.array(addonSummarySchema)
 })
 
@@ -331,11 +392,35 @@ export const addonActionInputSchema = z
 	})
 	.strict()
 
+export const addonInstallInputSchema = z
+	.object({
+		addonId: z.string().min(1),
+		clientIds: z.array(z.string().min(1)).optional()
+	})
+	.strict()
+
 export const addonInstallResultSchema = z.object({
 	installedAt: z.string(),
 	addon: addonSummarySchema,
 	installedFolders: z.array(z.string()),
-	skippedGitFolders: z.array(z.string())
+	skippedGitFolders: z.array(z.string()),
+	linkedClientIds: z.array(z.string())
+})
+
+export const addonSetClientsInputSchema = z
+	.object({
+		addonId: z.string().min(1),
+		clientIds: z.array(z.string().min(1)),
+		replace: z.boolean().optional()
+	})
+	.strict()
+
+export const addonSetClientsResultSchema = z.object({
+	updatedAt: z.string(),
+	addon: addonSummarySchema,
+	linkedClientIds: z.array(z.string()),
+	unlinkedClientIds: z.array(z.string()),
+	skipped: z.array(z.object({ clientId: z.string(), reason: z.string() }))
 })
 
 export const addonDeleteResultSchema = z.object({
@@ -402,7 +487,15 @@ export const addCustomAddonInputSchema = z
 		name: z.string().trim().min(1, 'Название аддона пустое'),
 		githubUrl: z.string().trim().url('Нужна ссылка на GitHub репозиторий'),
 		branch: z.string().trim().optional(),
-		folders: z.array(z.string().trim().min(1)).optional(),
+		folders: z
+			.array(
+				z
+					.string()
+					.trim()
+					.min(1)
+					.refine(isSafeAddonFolderName, 'Некорректное имя папки аддона')
+			)
+			.optional(),
 		versionUrl: z.string().trim().url().optional(),
 		versionFolder: z.string().trim().min(1).optional(),
 		versionFile: z.string().trim().min(1).optional(),

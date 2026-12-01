@@ -6,24 +6,40 @@ import {
 } from '@core/settings/launcherSettings'
 import { readJsonFile, writeJsonFile } from '@main/files/jsonFile'
 
+type LauncherSettingsMutator = (current: LauncherSettings) => LauncherSettings
+
 export interface SettingsStore {
 	get(): Promise<LauncherSettings>
 	save(patch: LauncherSettingsPatch): Promise<LauncherSettings>
+	update(mutator: LauncherSettingsMutator): Promise<LauncherSettings>
 }
 
 export function createFileSettingsStore(getUserDataPath: () => string): SettingsStore {
 	const getFilePath = () => join(getUserDataPath(), 'settings.json')
+	let updateQueue: Promise<unknown> = Promise.resolve()
+
+	function update(mutator: LauncherSettingsMutator): Promise<LauncherSettings> {
+		const next = updateQueue
+			.catch(() => undefined)
+			.then(async () => {
+				const settings = normalizeLauncherSettings(
+					mutator(await readSettings(getFilePath()))
+				)
+				await writeJsonFile(getFilePath(), settings)
+				return settings
+			})
+		updateQueue = next
+		return next
+	}
 
 	return {
 		async get() {
 			return readSettings(getFilePath())
 		},
-		async save(patch) {
-			const current = await readSettings(getFilePath())
-			const next = applyLauncherSettingsPatch(current, patch)
-			await writeJsonFile(getFilePath(), next)
-			return next
-		}
+		save(patch) {
+			return update((current) => applyLauncherSettingsPatch(current, patch))
+		},
+		update
 	}
 }
 

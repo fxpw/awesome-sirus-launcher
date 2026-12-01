@@ -7,15 +7,20 @@ import type {
 	AddCustomAddonInput,
 	AddonActionInput,
 	AddonCatalogEntry,
+	AddonClientLinkSkip,
 	AddonDeleteResult,
+	AddonInstallInput,
 	AddonInstallResult,
 	AddonsListResult,
 	AddonProgress,
+	AddonSetClientsInput,
+	AddonSetClientsResult,
 	AddonSummary,
 	AddonsUpdateAllResult,
 	AddonStatus,
 	CustomAddonsTransferResult,
-	LauncherSettings
+	LauncherSettings,
+	WowClient
 } from '@shared/contracts'
 import { buildGitHubSourceZipUrl } from '@core/github/sourceZip'
 import { getWowPaths, validateWowPath } from '@core/wow/wowPaths'
@@ -27,8 +32,28 @@ import {
 	readInstalledAddonVersion,
 	slugify
 } from '@core/addons/addons'
+import {
+	aggregateClientLinkState,
+	classifyAddonFolder,
+	createLocalAddon,
+	findImplicitSourceRoot,
+	groupLocalAddonDirs,
+	isPathInside,
+	isSafeAddonFolderName,
+	isSamePath,
+	toComparablePath,
+	type AddonFolderEntry,
+	type LocalAddon
+} from '@core/addons/addonLinks'
 import { createGitHubAuthHeaders, isTrustedGitHubUrl } from '@core/github/githubAuth'
 import { createGitHubHttpError, createGitHubNetworkError } from '@core/github/githubErrors'
+import {
+	createAddonLink,
+	isFolderLink,
+	readAddonFolders,
+	removeAddonLink,
+	scanAddonDirs
+} from '@main/addons/addonLinks'
 import { readJsonFile, writeJsonFile } from '@main/files/jsonFile'
 import { addonCatalogEntrySchema } from '@main/ipc/schemas'
 import type { SettingsStore } from '@main/settings/fileSettingsStore'
@@ -37,6 +62,7 @@ import type { SecretStore } from '@main/secrets/memorySecretStore'
 type DownloadFile = (url: string, targetPath: string, options?: { token?: string }) => Promise<void>
 type FetchText = (url: string, options?: { token?: string }) => Promise<string>
 type UnzipToDirectory = (archivePath: string, targetDir: string) => Promise<void>
+type TrashItem = (path: string) => Promise<void>
 
 interface AddonCatalogFile {
 	addons: AddonCatalogEntry[]
@@ -50,13 +76,31 @@ interface AddonOperation {
 	getToken(): Promise<string | undefined>
 }
 
+interface ClientAddons {
+	client: WowClient
+	addonsPath?: string
+	folders: Map<string, AddonFolderEntry>
+}
+
+interface AddonView {
+	storePath: string
+	activeFolders: Map<string, AddonFolderEntry>
+	clients: ClientAddons[]
+}
+
+interface AddonLinkTarget {
+	folder: string
+	target: string
+}
+
 export function createAddonService(
 	getUserDataPath: () => string,
 	settingsStore: SettingsStore,
 	secretStore: SecretStore,
 	downloadFile: DownloadFile,
 	unzipToDirectory: UnzipToDirectory,
-	fetchText: FetchText = defaultFetchText
+	fetchText: FetchText = defaultFetchText,
+	trashItem: TrashItem = rejectTrashItem
 ) {
 	const getCustomAddonsPath = () => join(getUserDataPath(), 'custom-addons.json')
 
@@ -76,12 +120,19 @@ export function createAddonService(
 		operation?: AddonOperation
 	): Promise<AddonsListResult> {
 		const current = operation ?? (await startOperation())
+		const view = await readAddonView(current.settings)
 		const entries = installedOnly
-			? await filterInstalledCatalogEntries(current.entries, current.settings)
+			? await filterInstalledCatalogEntries(
+					current.entries,
+					getInstalledRoot(current.settings, view)
+				)
 			: current.entries
-		const addons = await Promise.all(
-			entries.map((entry) => summarizeAddon(entry, current, checkRemote))
-		)
+		const local =
+			view.storePath && !installedOnly ? await loadLocalAddons(current.settings, view) : []
+		const addons = await Promise.all([
+			...entries.map((entry) => summarizeAddon(entry, current, view, checkRemote)),
+			...local.map((addon) => summarizeLocalAddon(addon, view))
+		])
 		const counts = countSources(addons)
 
 		return {
@@ -93,21 +144,30 @@ export function createAddonService(
 	}
 
 	async function install(
-		input: AddonActionInput,
+		input: AddonInstallInput,
 		onProgress?: AddonProgressHandler,
 		operation?: AddonOperation
 	): Promise<AddonInstallResult> {
+		if (isLocalAddonId(input.addonId)) {
+			throw new Error('Локальный аддон не устанавливается из каталога')
+		}
 		const current = operation ?? (await startOperation())
 		const entry = current.entries.find((addon) => addon.id === input.addonId)
 		if (!entry) throw new Error('Аддон не найден в каталоге')
 		if (!entry.repo) throw new Error('У аддона нет GitHub репозитория')
 
-		const validation = validateWowPath(current.settings.wowPath)
-		if (!validation.valid) throw new Error('Сначала укажи корректную папку WoW')
+		const view = await readAddonView(current.settings)
+		const targetRoot = view.storePath || requireWowAddonsPath(current.settings)
+		const linkClients = view.storePath
+			? selectInstallClients(current.settings, input.clientIds)
+			: []
 
-		const existing = await summarizeAddon(entry, current, false)
+		const existing = await summarizeAddon(entry, current, view, false)
 		if (existing.status === 'manual-git') {
 			throw new Error('Аддон установлен из git и пропущен автообновлением')
+		}
+		if (existing.status === 'linked') {
+			throw new Error('Аддон подключён через junction и пропущен автообновлением')
 		}
 
 		const tempRoot = await mkdtemp(join(tmpdir(), 'sirus-addon-'))
@@ -131,16 +191,16 @@ export function createAddonService(
 
 			for (const addonDir of addonDirs) {
 				const folderName = await resolveInstallFolderName(addonDir, entry)
-				if (!folderName) continue
+				if (!folderName || !isSafeAddonFolderName(folderName)) continue
 
-				const targetPath = join(validation.addonsPath, folderName)
-				if (hasGitFolder(targetPath)) {
+				const targetPath = join(targetRoot, folderName)
+				if ((await isFolderLink(targetPath)) || hasGitFolder(targetPath)) {
 					skippedGitFolders.push(folderName)
 					continue
 				}
 
 				await rm(targetPath, { recursive: true, force: true })
-				await mkdir(validation.addonsPath, { recursive: true })
+				await mkdir(targetRoot, { recursive: true })
 				await cp(addonDir, targetPath, { recursive: true })
 				installedFolders.push(folderName)
 			}
@@ -149,13 +209,28 @@ export function createAddonService(
 				throw new Error('В архиве не найдены папки аддона из каталога')
 			}
 
-			const addon = await summarizeAddon(entry, current, true)
+			const links = getStoreLinkTargets(entry, view.storePath).filter(({ target }) =>
+				existsSync(target)
+			)
+			const linkedClientIds: string[] = []
+			for (const client of linkClients) {
+				const problems = await linkClient(await readClientAddons(client), links, false)
+				if (links.length > 0 && problems.length === 0) linkedClientIds.push(client.id)
+			}
+
+			const addon = await summarizeAddon(
+				entry,
+				current,
+				await readAddonView(current.settings),
+				true
+			)
 			reportAddonProgress(onProgress, progressState, entry, 'completed', 1)
 			return {
 				installedAt: new Date().toISOString(),
 				addon,
 				installedFolders,
-				skippedGitFolders
+				skippedGitFolders,
+				linkedClientIds
 			}
 		} finally {
 			await rm(tempRoot, { recursive: true, force: true })
@@ -163,27 +238,152 @@ export function createAddonService(
 	}
 
 	async function deleteAddon(input: AddonActionInput): Promise<AddonDeleteResult> {
+		if (isLocalAddonId(input.addonId)) {
+			throw new Error('Локальный аддон нельзя удалить из лаунчера')
+		}
 		const operation = await startOperation()
 		const entry = operation.entries.find((addon) => addon.id === input.addonId)
 		if (!entry) throw new Error('Аддон не найден в каталоге')
 
-		const validation = validateWowPath(operation.settings.wowPath)
-		if (!validation.valid) throw new Error('Сначала укажи корректную папку WoW')
+		const view = await readAddonView(operation.settings)
+		const addonsRoot = view.storePath || requireWowAddonsPath(operation.settings)
+		const folders = getAddonFolderNames(entry)
+		const linkedFolders = await Promise.all(
+			folders.map((folder) => isFolderLink(join(addonsRoot, folder)))
+		)
+		const gitFolder = folders.find(
+			(folder, index) => !linkedFolders[index] && hasGitFolder(join(addonsRoot, folder))
+		)
+		if (gitFolder) throw new Error(`Папка ${gitFolder} содержит .git — удалите её вручную`)
+
+		for (const clientAddons of view.clients) {
+			await unlinkClient(clientAddons, getStoreLinkTargets(entry, view.storePath))
+		}
 
 		const deletedFolders: string[] = []
-		for (const folder of getAddonFolderNames(entry)) {
-			const targetPath = join(validation.addonsPath, folder)
-			if (!existsSync(targetPath)) continue
-
-			await rm(targetPath, { recursive: true, force: true })
+		for (const [index, folder] of folders.entries()) {
+			const targetPath = join(addonsRoot, folder)
+			if (linkedFolders[index]) await removeAddonLink(addonsRoot, folder)
+			else if (existsSync(targetPath)) await rm(targetPath, { recursive: true, force: true })
+			else continue
 			deletedFolders.push(folder)
 		}
 
 		return {
 			deletedAt: new Date().toISOString(),
-			addon: await summarizeAddon(entry, operation, false),
+			addon: await summarizeAddon(
+				entry,
+				operation,
+				await readAddonView(operation.settings),
+				false
+			),
 			deletedFolders
 		}
+	}
+
+	async function setClients(input: AddonSetClientsInput): Promise<AddonSetClientsResult> {
+		const operation = await startOperation()
+		const { settings } = operation
+		if (!getStorePath(settings)) {
+			throw new Error('Включите установку аддонов через junction в настройках')
+		}
+		const desiredIds = new Set(resolveClients(settings, input.clientIds).map(({ id }) => id))
+
+		const view = await readAddonView(settings)
+		const local = isLocalAddonId(input.addonId)
+			? (await loadLocalAddons(settings, view)).find(
+					({ entry }) => entry.id === input.addonId
+				)
+			: undefined
+		const entry = local?.entry ?? operation.entries.find((addon) => addon.id === input.addonId)
+		if (!entry) throw new Error('Аддон не найден в каталоге')
+
+		const targets = local
+			? local.entry.folders.map((folder, index) => ({ folder, target: local.dirs[index] }))
+			: getStoreLinkTargets(entry, view.storePath)
+		const links = targets.filter(({ target }) => existsSync(target))
+		if (links.length === 0) throw new Error('Сначала установите аддон')
+
+		const linkedClientIds: string[] = []
+		const unlinkedClientIds: string[] = []
+		const skipped: AddonClientLinkSkip[] = []
+
+		for (const clientAddons of view.clients) {
+			const clientId = clientAddons.client.id
+			if (desiredIds.has(clientId)) {
+				const problems = await linkClient(clientAddons, links, input.replace === true)
+				if (problems.length === 0) linkedClientIds.push(clientId)
+				else skipped.push({ clientId, reason: problems.join('; ') })
+				continue
+			}
+
+			try {
+				if (await unlinkClient(clientAddons, targets)) unlinkedClientIds.push(clientId)
+			} catch (error) {
+				console.warn(
+					`[addons] не удалось убрать ссылки ${entry.name} из клиента ${clientId}:`,
+					error instanceof Error ? error.message : String(error)
+				)
+				skipped.push({ clientId, reason: 'Не удалось убрать ссылку на аддон' })
+			}
+		}
+
+		const refreshed = await readAddonView(settings)
+		return {
+			updatedAt: new Date().toISOString(),
+			addon: local
+				? await summarizeLocalAddon(local, refreshed)
+				: await summarizeAddon(entry, operation, refreshed, false),
+			linkedClientIds,
+			unlinkedClientIds,
+			skipped
+		}
+	}
+
+	async function linkClient(
+		{ addonsPath, folders }: ClientAddons,
+		links: AddonLinkTarget[],
+		replace: boolean
+	): Promise<string[]> {
+		if (!addonsPath) return ['Папка клиента недоступна']
+		const problems: string[] = []
+
+		for (const { folder, target } of links) {
+			const linkPath = join(addonsPath, folder)
+			const state = classifyAddonFolder(folders.get(folder.toLowerCase()), target)
+			if (state === 'linked') continue
+			if (isPathInside(linkPath, target) || isPathInside(target, linkPath)) {
+				problems.push(`${folder}: это исходная папка аддона`)
+				continue
+			}
+			if (!replace && state === 'copy') {
+				problems.push(`${folder}: в клиенте уже есть копия аддона`)
+				continue
+			}
+			if (!replace && state === 'external') {
+				problems.push(`${folder}: папка уже ссылается на другой источник`)
+				continue
+			}
+			if (state === 'copy' && hasGitFolder(linkPath)) {
+				problems.push(`${folder}: в папке есть .git — уберите её вручную`)
+				continue
+			}
+
+			try {
+				if (state === 'copy') await trashItem(linkPath)
+				else if (state !== 'missing') await removeAddonLink(addonsPath, folder)
+				await mkdir(addonsPath, { recursive: true })
+				await createAddonLink(addonsPath, folder, target)
+			} catch (error) {
+				console.warn(
+					`[addons] не удалось подключить ${linkPath}:`,
+					error instanceof Error ? error.message : String(error)
+				)
+				problems.push(`${folder}: не удалось подключить папку`)
+			}
+		}
+
+		return problems
 	}
 
 	async function updateAll(onProgress?: AddonProgressHandler): Promise<AddonsUpdateAllResult> {
@@ -195,7 +395,8 @@ export function createAddonService(
 		)
 		const installed: AddonInstallResult[] = []
 		const skipped = checked.addons.filter(
-			(addon) => addon.status === 'manual-git' || Boolean(addon.error)
+			(addon) =>
+				addon.status === 'manual-git' || addon.status === 'linked' || Boolean(addon.error)
 		)
 		const total = candidates.length
 
@@ -216,7 +417,7 @@ export function createAddonService(
 			try {
 				installed.push(
 					await install(
-						{ addonId: addon.id },
+						{ addonId: addon.id, clientIds: [] },
 						(progress) => {
 							const completed =
 								progress.phase === 'completed'
@@ -294,16 +495,18 @@ export function createAddonService(
 	async function summarizeAddon(
 		entry: AddonCatalogEntry,
 		operation: AddonOperation,
+		view: AddonView,
 		checkRemote: boolean
 	): Promise<AddonSummary> {
 		const { wowPath } = operation.settings
-		const paths = wowPath ? getWowPaths(wowPath) : undefined
+		const addonsRoot = view.storePath || (wowPath ? getWowPaths(wowPath).addonsPath : '')
+		const folders = getAddonFolderNames(entry)
 		const installedFolders: string[] = []
 		const missingFolders: string[] = []
 		const gitFolders: string[] = []
 
-		for (const folder of getAddonFolderNames(entry)) {
-			const targetPath = paths ? join(paths.addonsPath, folder) : ''
+		for (const folder of folders) {
+			const targetPath = addonsRoot ? join(addonsRoot, folder) : ''
 			if (!targetPath || !existsSync(targetPath)) {
 				missingFolders.push(folder)
 				continue
@@ -313,14 +516,19 @@ export function createAddonService(
 			if (hasGitFolder(targetPath)) gitFolders.push(folder)
 		}
 
+		const links = summarizeLinks(
+			getStoreLinkTargets(entry, view.storePath).map(({ target }) => target),
+			folders,
+			view
+		)
 		let installedVersion: string | undefined
 		let remoteVersion: string | undefined
 		let error: string | undefined
 
 		try {
-			if (paths) {
+			if (addonsRoot) {
 				installedVersion = await readConfiguredInstalledAddonVersion(
-					paths.addonsPath,
+					addonsRoot,
 					entry,
 					installedFolders
 				)
@@ -340,6 +548,7 @@ export function createAddonService(
 				installedFolders,
 				missingFolders,
 				gitFolders,
+				linked: !view.storePath && links.linkedFolders.length > 0,
 				installedVersion,
 				remoteVersion
 			}),
@@ -348,6 +557,7 @@ export function createAddonService(
 			installedFolders,
 			missingFolders,
 			gitFolders,
+			...links,
 			error
 		}
 	}
@@ -358,7 +568,7 @@ export function createAddonService(
 
 		return data.flatMap((entry) => {
 			const parsed = addonCatalogEntrySchema.safeParse(entry)
-			return parsed.success ? [parsed.data] : []
+			return parsed.success && parsed.data.source !== 'local' ? [parsed.data] : []
 		})
 	}
 
@@ -374,7 +584,8 @@ export function createAddonService(
 		updateAll,
 		addCustom,
 		exportCustom,
-		importCustom
+		importCustom,
+		setClients
 	}
 }
 
@@ -382,9 +593,11 @@ function getStatus(input: {
 	installedFolders: string[]
 	missingFolders: string[]
 	gitFolders: string[]
+	linked: boolean
 	installedVersion?: string
 	remoteVersion?: string
 }): AddonStatus {
+	if (input.linked) return 'linked'
 	if (input.gitFolders.length > 0) return 'manual-git'
 	if (input.installedFolders.length === 0) return 'not-installed'
 	if (input.missingFolders.length > 0) return 'outdated'
@@ -415,11 +628,195 @@ async function defaultFetchText(url: string, options: { token?: string } = {}): 
 	}
 }
 
+async function rejectTrashItem(): Promise<void> {
+	throw new Error('Корзина недоступна')
+}
+
+function getStorePath(settings: LauncherSettings): string {
+	return settings.addonLinksEnabled ? settings.addonStorePath : ''
+}
+
+function isLocalAddonId(addonId: string): boolean {
+	return addonId.startsWith('local:')
+}
+
+function requireWowAddonsPath(settings: LauncherSettings): string {
+	const validation = validateWowPath(settings.wowPath)
+	if (!validation.valid) throw new Error('Сначала укажи корректную папку WoW')
+	return validation.addonsPath
+}
+
+function getInstalledRoot(settings: LauncherSettings, view: AddonView): string {
+	if (view.storePath) return view.storePath
+	const validation = validateWowPath(settings.wowPath)
+	return validation.valid ? validation.addonsPath : ''
+}
+
+function resolveClients(settings: LauncherSettings, clientIds: string[]): WowClient[] {
+	return clientIds.map((clientId) => {
+		const client = settings.clients.find((item) => item.id === clientId)
+		if (!client) throw new Error('Клиент не найден')
+		return client
+	})
+}
+
+function selectInstallClients(settings: LauncherSettings, clientIds?: string[]): WowClient[] {
+	if (clientIds) return resolveClients(settings, clientIds)
+	return settings.clients.filter((client) => client.id === settings.activeClientId)
+}
+
+async function readAddonView(settings: LauncherSettings): Promise<AddonView> {
+	const storePath = getStorePath(settings)
+	if (!storePath) {
+		return {
+			storePath,
+			clients: [],
+			activeFolders: settings.wowPath
+				? await readAddonFolders(getWowPaths(settings.wowPath).addonsPath)
+				: new Map()
+		}
+	}
+
+	const clients = await Promise.all(settings.clients.map(readClientAddons))
+	return {
+		storePath,
+		clients,
+		activeFolders:
+			clients.find(({ client }) => client.id === settings.activeClientId)?.folders ??
+			new Map()
+	}
+}
+
+async function readClientAddons(client: WowClient): Promise<ClientAddons> {
+	const validation = validateWowPath(client.path)
+	if (!validation.valid) return { client, folders: new Map() }
+
+	return {
+		client,
+		addonsPath: validation.addonsPath,
+		folders: await readAddonFolders(validation.addonsPath)
+	}
+}
+
+function getStoreLinkTargets(entry: AddonCatalogEntry, storePath: string): AddonLinkTarget[] {
+	return getAddonFolderNames(entry).map((folder) => ({
+		folder,
+		target: storePath ? join(storePath, folder) : ''
+	}))
+}
+
+function summarizeLinks(
+	targets: string[],
+	folders: string[],
+	view: AddonView
+): Pick<AddonSummary, 'linkedFolders' | 'clientLinks'> {
+	return {
+		linkedFolders: folders.filter(
+			(folder) => view.activeFolders.get(folder.toLowerCase())?.kind === 'link'
+		),
+		clientLinks: view.clients.map(({ client, addonsPath, folders: clientFolders }) => ({
+			clientId: client.id,
+			state: aggregateClientLinkState(
+				Boolean(addonsPath),
+				folders.map((folder, index) =>
+					classifyAddonFolder(clientFolders.get(folder.toLowerCase()), targets[index])
+				)
+			)
+		}))
+	}
+}
+
+async function summarizeLocalAddon(
+	{ entry, dirs }: LocalAddon,
+	view: AddonView
+): Promise<AddonSummary> {
+	return {
+		...entry,
+		status: 'installed',
+		installedVersion: await readInstalledAddonVersion(dirs[0]).catch(() => undefined),
+		installedFolders: entry.folders,
+		missingFolders: [],
+		gitFolders: [],
+		...summarizeLinks(dirs, entry.folders, view)
+	}
+}
+
+async function unlinkClient(
+	{ addonsPath, folders }: ClientAddons,
+	targets: AddonLinkTarget[]
+): Promise<boolean> {
+	if (!addonsPath) return false
+	let removed = false
+
+	for (const { folder, target } of targets) {
+		const current = folders.get(folder.toLowerCase())
+		if (current?.kind !== 'link' || !current.target || !isSamePath(current.target, target)) {
+			continue
+		}
+		await removeAddonLink(addonsPath, folder)
+		removed = true
+	}
+
+	return removed
+}
+
+async function loadLocalAddons(settings: LauncherSettings, view: AddonView): Promise<LocalAddon[]> {
+	const roots = collectLocalSourceRoots(settings, view)
+	const scans = await Promise.all(roots.map(scanAddonDirs))
+	const claimed = new Set<string>()
+	const local: LocalAddon[] = []
+
+	roots.forEach((root, index) => {
+		const dirs = scans[index].filter(
+			(dir) =>
+				!claimed.has(toComparablePath(dir.path)) && !isPathInside(dir.path, view.storePath)
+		)
+		for (const group of groupLocalAddonDirs(root, hasGitFolder(root), dirs)) {
+			const addon = createLocalAddon(group.root, group.dirs)
+			if (!addon || local.some(({ entry }) => entry.id === addon.entry.id)) continue
+			addon.dirs.forEach((dir) => claimed.add(toComparablePath(dir)))
+			local.push(addon)
+		}
+	})
+
+	return local
+}
+
+function collectLocalSourceRoots(settings: LauncherSettings, view: AddonView): string[] {
+	const explicitRoots = settings.addonSourcePaths
+	const blockedPaths = [view.storePath, ...settings.clients.map((client) => client.path)]
+	const knownGitDirs = new Map<string, boolean>()
+	const hasGit = (dirPath: string) => {
+		const key = toComparablePath(dirPath)
+		if (!knownGitDirs.has(key)) knownGitDirs.set(key, hasGitFolder(dirPath))
+		return knownGitDirs.get(key) === true
+	}
+	const implicitRoots = new Map<string, string>()
+
+	for (const { folders } of view.clients) {
+		for (const folder of folders.values()) {
+			if (folder.kind !== 'link' || !folder.target || !folder.targetExists) continue
+			if (
+				[view.storePath, ...explicitRoots].some((root) => isPathInside(folder.target, root))
+			) {
+				continue
+			}
+			const root = findImplicitSourceRoot(folder.target, blockedPaths, hasGit)
+			if (root) implicitRoots.set(toComparablePath(root), root)
+		}
+	}
+
+	return [
+		...explicitRoots,
+		...[...implicitRoots.values()].sort((left, right) => right.length - left.length)
+	]
+}
+
 async function filterInstalledCatalogEntries(
 	entries: AddonCatalogEntry[],
-	settings: LauncherSettings
+	addonsRoot: string
 ): Promise<AddonCatalogEntry[]> {
-	const installedFolderNames = await readInstalledAddonFolderNames(settings)
+	const installedFolderNames = await readInstalledAddonFolderNames(addonsRoot)
 	if (installedFolderNames.size === 0) return []
 
 	return entries.filter((entry) =>
@@ -429,11 +826,10 @@ async function filterInstalledCatalogEntries(
 	)
 }
 
-async function readInstalledAddonFolderNames(settings: LauncherSettings): Promise<Set<string>> {
-	const validation = validateWowPath(settings.wowPath)
-	if (!validation.valid || !existsSync(validation.addonsPath)) return new Set()
+async function readInstalledAddonFolderNames(addonsRoot: string): Promise<Set<string>> {
+	if (!addonsRoot || !existsSync(addonsRoot)) return new Set()
 
-	const folders = await readdir(validation.addonsPath, { withFileTypes: true })
+	const folders = await readdir(addonsRoot, { withFileTypes: true })
 	return new Set(
 		folders
 			.filter((folder) => folder.isDirectory())
@@ -484,11 +880,12 @@ async function readAddonFolderNameFromToc(addonDir: string): Promise<string | un
 
 function countSources(
 	addons: AddonSummary[]
-): Pick<AddonsListResult, 'community' | 'sirus' | 'custom'> {
+): Pick<AddonsListResult, 'community' | 'sirus' | 'custom' | 'local'> {
 	return {
 		community: addons.filter((addon) => addon.source === 'community').length,
 		sirus: addons.filter((addon) => addon.source === 'sirus').length,
-		custom: addons.filter((addon) => addon.source === 'custom').length
+		custom: addons.filter((addon) => addon.source === 'custom').length,
+		local: addons.filter((addon) => addon.source === 'local').length
 	}
 }
 
@@ -542,7 +939,7 @@ function calculateAddonPercent(total: number, completed: number, step: number): 
 }
 
 function getAddonFolderNames(entry: AddonCatalogEntry): string[] {
-	return entry.folders.length > 0 ? entry.folders : [entry.name]
+	return (entry.folders.length > 0 ? entry.folders : [entry.name]).filter(isSafeAddonFolderName)
 }
 
 function selectInstalledVersionFolder(

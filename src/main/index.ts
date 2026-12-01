@@ -15,6 +15,13 @@ import {
 import { ipcChannels } from '@shared/contracts'
 import { updateAccountConfigText } from '@core/accounts/configWtf'
 import { resolveWtfBackupsDir } from '@core/backup/wtfBackup'
+import {
+	addAddonSourcePath,
+	removeAddonSourcePath,
+	removeWowClient,
+	selectWowClient,
+	updateWowClient
+} from '@core/settings/launcherSettings'
 import { createAccountService } from '@main/accounts/accountService'
 import { createAddonService } from '@main/addons/addonService'
 import { unzipToDirectory } from '@main/archive/unzipToDirectory'
@@ -45,7 +52,10 @@ import {
 	addCustomAddonInputSchema,
 	addonActionInputSchema,
 	addonDeleteResultSchema,
+	addonInstallInputSchema,
 	addonInstallResultSchema,
+	addonSetClientsInputSchema,
+	addonSetClientsResultSchema,
 	addonsListResultSchema,
 	addonsUpdateAllResultSchema,
 	appInfoSchema,
@@ -56,6 +66,7 @@ import {
 	clientPatchFileInputSchema,
 	clientPatchManifestResultSchema,
 	clientPatchSourceInputSchema,
+	clientPatchTypesResultSchema,
 	clientCheckResultSchema,
 	createWtfBackupResultSchema,
 	customAddonsTransferResultSchema,
@@ -70,6 +81,9 @@ import {
 	githubTokenStatusSchema,
 	launcherSettingsPatchSchema,
 	launcherSettingsSchema,
+	addonSourcePathInputSchema,
+	updateWowClientInputSchema,
+	wowClientIdInputSchema,
 	minerPathInputSchema,
 	miningConfigInputSchema,
 	miningStateSchema,
@@ -84,6 +98,7 @@ import {
 } from '@main/ipc/schemas'
 import { createElectronSecretStore } from '@main/secrets/electronSecretStore'
 import { createFileSettingsStore } from '@main/settings/fileSettingsStore'
+import { createSettingsService } from '@main/settings/settingsService'
 import type { SirusOfficialLauncherRelease } from '@core/sirus/sirusLauncherVersion'
 import { validateWowPath } from '@core/wow/wowPaths'
 
@@ -107,13 +122,17 @@ const clientPatchService = createClientPatchService(
 	() => app.getPath('temp'),
 	createFileClientMd5Cache(() => app.getPath('userData'))
 )
+const settingsService = createSettingsService(settingsStore, (wowPath) =>
+	clientPatchService.detectPatchListTypeForPath(wowPath)
+)
 const addonService = createAddonService(
 	() => app.getPath('userData'),
 	settingsStore,
 	secretStore,
 	(url, targetPath, options) => githubNetworkService.downloadFile(url, targetPath, options),
 	unzipToDirectory,
-	(url, options) => githubNetworkService.fetchText(url, options)
+	(url, options) => githubNetworkService.fetchText(url, options),
+	(path) => shell.trashItem(path)
 )
 const miningService = createMiningService(
 	() => app.getPath('userData'),
@@ -386,7 +405,11 @@ function registerIpcHandlers(): void {
 		ipcChannels.settings.save,
 		launcherSettingsPatchSchema,
 		launcherSettingsSchema,
-		async (patch) => settingsStore.save(patch)
+		async ({ addonStorePath, ...patch }) => {
+			if (addonStorePath !== undefined)
+				await settingsService.setAddonStorePath(addonStorePath)
+			return settingsStore.save(patch)
+		}
 	)
 
 	registerIpcHandler(
@@ -415,13 +438,93 @@ function registerIpcHandlers(): void {
 			const wtfBackupPath = await pickOpenPath(event.sender, {
 				title: 'Выбрать папку для бекапов WTF',
 				defaultPath:
-					resolveWtfBackupsDir(settings.wowPath, settings.wtfBackupPath) || undefined,
+					settings.wtfBackupPath || resolveWtfBackupsDir(settings.wowPath) || undefined,
 				properties: ['openDirectory', 'createDirectory']
 			})
 
 			if (!wtfBackupPath) return settingsStore.get()
 			return settingsStore.save({ wtfBackupPath })
 		}
+	)
+
+	registerIpcHandler(
+		ipcChannels.settings.addClient,
+		voidInputSchema,
+		launcherSettingsSchema,
+		async (_input, event) => {
+			const settings = await settingsStore.get()
+			const wowPath = await pickOpenPath(event.sender, {
+				title: 'Добавить клиент World of Warcraft Sirus',
+				defaultPath: settings.wowPath ? dirname(settings.wowPath) : undefined,
+				properties: ['openDirectory']
+			})
+
+			if (!wowPath) return settingsStore.get()
+			return settingsService.addClient(wowPath)
+		}
+	)
+
+	registerIpcHandler(
+		ipcChannels.settings.updateClient,
+		updateWowClientInputSchema,
+		launcherSettingsSchema,
+		async (input) => settingsStore.update((settings) => updateWowClient(settings, input))
+	)
+
+	registerIpcHandler(
+		ipcChannels.settings.removeClient,
+		wowClientIdInputSchema,
+		launcherSettingsSchema,
+		async (input) =>
+			settingsStore.update((settings) => removeWowClient(settings, input.clientId))
+	)
+
+	registerIpcHandler(
+		ipcChannels.settings.selectClient,
+		wowClientIdInputSchema,
+		launcherSettingsSchema,
+		async (input) =>
+			settingsStore.update((settings) => selectWowClient(settings, input.clientId))
+	)
+
+	registerIpcHandler(
+		ipcChannels.settings.selectAddonStorePath,
+		voidInputSchema,
+		launcherSettingsSchema,
+		async (_input, event) => {
+			const settings = await settingsStore.get()
+			const storePath = await pickOpenPath(event.sender, {
+				title: 'Выбрать папку хранения аддонов',
+				defaultPath: settings.addonStorePath || undefined,
+				properties: ['openDirectory', 'createDirectory']
+			})
+
+			if (!storePath) return settingsStore.get()
+			return settingsService.setAddonStorePath(storePath)
+		}
+	)
+
+	registerIpcHandler(
+		ipcChannels.settings.addAddonSourcePath,
+		voidInputSchema,
+		launcherSettingsSchema,
+		async (_input, event) => {
+			const sourcePath = await pickOpenPath(event.sender, {
+				title: 'Добавить папку с локальными аддонами',
+				properties: ['openDirectory']
+			})
+
+			if (!sourcePath) return settingsStore.get()
+			return settingsStore.update((settings) => addAddonSourcePath(settings, sourcePath))
+		}
+	)
+
+	registerIpcHandler(
+		ipcChannels.settings.removeAddonSourcePath,
+		addonSourcePathInputSchema,
+		launcherSettingsSchema,
+		async (input) =>
+			settingsStore.update((settings) => removeAddonSourcePath(settings, input.path))
 	)
 
 	registerIpcHandler(ipcChannels.backup.listWtf, voidInputSchema, wtfBackupListSchema, async () =>
@@ -527,6 +630,20 @@ function registerIpcHandlers(): void {
 		async (input) => clientPatchService.downloadMissing(input)
 	)
 
+	registerIpcHandler(
+		ipcChannels.client.listPatchTypes,
+		voidInputSchema,
+		clientPatchTypesResultSchema,
+		async () => clientPatchService.listPatchTypes()
+	)
+
+	registerIpcHandler(
+		ipcChannels.client.detectPatchType,
+		wowClientIdInputSchema,
+		launcherSettingsSchema,
+		async (input) => clientPatchService.detectPatchType(input)
+	)
+
 	registerIpcHandler(ipcChannels.addons.list, voidInputSchema, addonsListResultSchema, async () =>
 		addonService.list()
 	)
@@ -540,7 +657,7 @@ function registerIpcHandlers(): void {
 
 	registerIpcHandler(
 		ipcChannels.addons.install,
-		addonActionInputSchema,
+		addonInstallInputSchema,
 		addonInstallResultSchema,
 		async (input, event) =>
 			addonService.install(input, (progress) =>
@@ -602,6 +719,13 @@ function registerIpcHandlers(): void {
 
 			return addonService.importCustom(filePath)
 		}
+	)
+
+	registerIpcHandler(
+		ipcChannels.addons.setClients,
+		addonSetClientsInputSchema,
+		addonSetClientsResultSchema,
+		async (input) => addonService.setClients(input)
 	)
 
 	registerIpcHandler(ipcChannels.mining.getState, voidInputSchema, miningStateSchema, async () =>
