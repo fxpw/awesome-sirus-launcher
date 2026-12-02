@@ -143,6 +143,39 @@ export function createAddonService(
 		}
 	}
 
+	async function buildInstallArchiveUrl(
+		entry: AddonCatalogEntry,
+		repo: string,
+		token?: string
+	): Promise<string> {
+		let archiveUrl = entry.archiveUrl
+		if (!archiveUrl) return buildGitHubSourceZipUrl({ repo, ref: entry.branch })
+
+		if (archiveUrl.includes('{version}')) {
+			if (!entry.versionUrl)
+				throw new Error('У аддона нет источника версии для загрузки релиза')
+			const version = parseTocVersion(await fetchText(entry.versionUrl, { token }))
+			if (!version) throw new Error('Не удалось определить версию аддона для загрузки релиза')
+			archiveUrl = archiveUrl.replaceAll('{version}', encodeURIComponent(version))
+		}
+
+		const url = URL.parse(archiveUrl)
+		const releasePath = `/${repo.toLowerCase()}/releases/download/`
+		if (
+			url?.origin !== 'https://github.com' ||
+			url.username ||
+			url.password ||
+			!url.pathname.toLowerCase().startsWith(releasePath) ||
+			!url.pathname.toLowerCase().endsWith('.zip')
+		) {
+			throw new Error(
+				'Архив аддона должен быть ZIP-файлом из GitHub Releases его репозитория'
+			)
+		}
+
+		return url.href
+	}
+
 	async function install(
 		input: AddonInstallInput,
 		onProgress?: AddonProgressHandler,
@@ -178,7 +211,7 @@ export function createAddonService(
 		try {
 			const token = await current.getToken()
 			reportAddonProgress(onProgress, progressState, entry, 'preparing')
-			const zipUrl = buildGitHubSourceZipUrl({ repo: entry.repo, ref: entry.branch })
+			const zipUrl = await buildInstallArchiveUrl(entry, entry.repo, token)
 			reportAddonProgress(onProgress, progressState, entry, 'downloading')
 			await downloadFile(zipUrl, archivePath, { token })
 			reportAddonProgress(onProgress, progressState, entry, 'extracting')
@@ -1012,6 +1045,7 @@ function normalizeImportedCustomAddon(
 		source: 'custom',
 		name: addon.name,
 		versionUrl: addon.versionUrl,
+		archiveUrl: addon.archiveUrl,
 		versionFolder: addon.versionFolder,
 		versionFile: addon.versionFile,
 		branch: addon.branch || 'main',

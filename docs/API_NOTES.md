@@ -90,18 +90,10 @@ export interface FpsPatchStatus {
 
 ## GitHub аддоны
 
-В MVP каталог аддонов можно хранить в `addons.catalog.json`. Аддоны скачиваются как zip архива кода GitHub-репозитория, а не из releases/assets.
+Каталог хранится в `src/shared/addons/addonCatalog.json`. По умолчанию лаунчер скачивает ZIP исходников ветки GitHub. Поле `archiveUrl` позволяет указать ZIP из GitHub Releases того же репозитория. Подстановка `{version}` использует версию из файла `.toc` по адресу `versionUrl`.
 
 ```ts
-export interface AddonCatalogItem {
-	id: string
-	name: string
-	repo: string
-	ref: string
-	installDir?: string
-	source: 'source-zip'
-	zipUrl?: string
-}
+type AddonDownloadFields = Pick<AddonCatalogEntry, 'repo' | 'branch' | 'versionUrl' | 'archiveUrl'>
 ```
 
 Правила:
@@ -119,7 +111,6 @@ export interface AddonCatalogItem {
 - не ставить верхнюю папку GitHub-архива в `Interface/AddOns`;
 - искать реальные папки аддонов по наличию `.toc`;
 - переносить найденные папки в `<wowPath>/Interface/AddOns`;
-- если `installDir` задан, использовать его как итоговое имя папки;
 - перед заменой существующей папки использовать временный backup или atomic replace;
 - обработать zip slip;
 - позволить ручную установку zip, если GitHub недоступен.

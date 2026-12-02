@@ -262,6 +262,92 @@ describe('addon service', () => {
 		}
 	})
 
+	it('installs and updates an addon from its release archives', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-release-'))
+		const downloads: string[] = []
+		let releaseVersion = 'v2.1.11'
+
+		try {
+			const client = await createWowClient(root, 'wow')
+			const service = createAddonService(
+				() => root,
+				createMemorySettingsStore({ wowPath: client.path }),
+				createMemorySecretStore(),
+				async (url) => {
+					downloads.push(url)
+				},
+				async (_archivePath, targetDir) => {
+					await createAddonDir(
+						join(targetDir, 'WhisperMessenger'),
+						'WhisperMessenger',
+						releaseVersion
+					)
+				},
+				async (url) => {
+					if (url.endsWith('/WhisperMessenger.toc'))
+						return `## Version: ${releaseVersion}\n`
+					throw new Error(`unexpected fetch: ${url}`)
+				}
+			)
+
+			const result = await service.install({ addonId: 'community:whispermessenger-sirus' })
+			expect(result.installedFolders).toEqual(['WhisperMessenger'])
+			expect(result.addon.installedVersion).toBe('v2.1.11')
+
+			releaseVersion = 'v2.1.12'
+			const updated = await service.updateAll()
+			expect(updated.installed.map(({ addon }) => addon.installedVersion)).toEqual([
+				'v2.1.12'
+			])
+			expect(updated.skipped).toEqual([])
+			expect(downloads).toEqual([
+				'https://github.com/AmonRay/WhisperMessenger-Sirus/releases/download/v2.1.11/WhisperMessenger-v2.1.11-sirus.zip',
+				'https://github.com/AmonRay/WhisperMessenger-Sirus/releases/download/v2.1.12/WhisperMessenger-v2.1.12-sirus.zip'
+			])
+			await expect(
+				readToc(join(client.addonsPath, 'WhisperMessenger'), 'WhisperMessenger')
+			).resolves.toContain('v2.1.12')
+		} finally {
+			await rm(root, { recursive: true, force: true })
+		}
+	})
+
+	it('rejects imported release archives outside the addon GitHub repository', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-release-import-'))
+		try {
+			const client = await createWowClient(root, 'wow')
+			const importPath = join(root, 'import.json')
+			await writeFile(
+				importPath,
+				JSON.stringify([
+					{
+						name: 'Imported',
+						githubUrl: 'https://github.com/example/addon',
+						repo: 'example/addon',
+						archiveUrl:
+							'https://example.com/example/addon/releases/download/v1/addon.zip'
+					}
+				])
+			)
+			const download = vi.fn(async () => undefined)
+			const service = createAddonService(
+				() => root,
+				createMemorySettingsStore({ wowPath: client.path }),
+				createMemorySecretStore(),
+				download,
+				async () => undefined
+			)
+
+			const { addons } = await service.importCustom(importPath)
+			await expect(service.install({ addonId: addons[0].id })).rejects.toThrow(
+				'GitHub Releases'
+			)
+			expect(download).not.toHaveBeenCalled()
+		} finally {
+			await rm(root, { recursive: true, force: true })
+		}
+	})
+
 	it('checks only installed catalog addons matched by folder name', async () => {
 		vi.stubGlobal(
 			'fetch',
