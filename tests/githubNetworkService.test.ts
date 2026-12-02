@@ -247,6 +247,10 @@ function createSettingsStore(patch: LauncherSettingsPatch = {}): SettingsStore {
 		async save(nextPatch) {
 			Object.assign(settings, nextPatch)
 			return { ...settings }
+		},
+		async update(mutator) {
+			Object.assign(settings, mutator({ ...settings }))
+			return { ...settings }
 		}
 	}
 }

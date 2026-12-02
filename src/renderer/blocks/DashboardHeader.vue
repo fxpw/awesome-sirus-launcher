@@ -1,14 +1,22 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { Check, ChevronDown, Plus, Trash2 } from '@lucide/vue'
-import type { AccountListResult, AccountSummary, GitHubTokenStatus } from '@shared/contracts'
+import type {
+	AccountListResult,
+	AccountSummary,
+	GitHubTokenStatus,
+	LauncherSettings
+} from '@shared/contracts'
 import { localeLabels, type Locale } from '@renderer/shared/i18n'
+import { getActiveClient, getPatchTypeLabel } from '@renderer/shared/clients'
 import { isFocusLeaving } from '@renderer/shared/focus'
 import { useLocale } from '@renderer/composables/useLocale'
 
 const props = defineProps<{
 	githubTokenStatus: GitHubTokenStatus
 	accounts: AccountListResult
+	settings: LauncherSettings | null
+	clientSwitchDisabled: boolean
 	title: string
 	eyebrow: string
 }>()
@@ -18,11 +26,14 @@ const emit = defineEmits<{
 	openAccount: []
 	selectAccount: [accountId: string]
 	deleteAccount: [account: AccountSummary]
+	selectClient: [clientId: string]
+	addClient: []
 }>()
 
 const { currentLocale, localeOptions, setLocale, t } = useLocale()
 const localeMenuOpen = ref(false)
 const accountMenuOpen = ref(false)
+const clientMenuOpen = ref(false)
 
 const selectedAccount = computed(
 	() =>
@@ -30,9 +41,24 @@ const selectedAccount = computed(
 			(account) => account.id === props.accounts.selectedAccountId
 		) ?? null
 )
+const activeClient = computed(() => getActiveClient(props.settings))
 
 function closeAccountMenu(event: FocusEvent): void {
 	if (isFocusLeaving(event)) accountMenuOpen.value = false
+}
+
+function closeClientMenu(event: FocusEvent): void {
+	if (isFocusLeaving(event)) clientMenuOpen.value = false
+}
+
+function selectClient(clientId: string): void {
+	if (clientId !== props.settings?.activeClientId) emit('selectClient', clientId)
+	clientMenuOpen.value = false
+}
+
+function addClient(): void {
+	emit('addClient')
+	clientMenuOpen.value = false
 }
 
 function closeLocaleMenu(event: FocusEvent): void {
@@ -67,11 +93,60 @@ function openAccountModal(): void {
 			<h2>{{ title }}</h2>
 		</div>
 		<div class="topbar__actions">
+			<div class="account-select client-select" @focusout="closeClientMenu">
+				<button
+					class="account-select__button client-select__button"
+					type="button"
+					:disabled="clientSwitchDisabled"
+					:aria-expanded="clientMenuOpen"
+					@click="clientMenuOpen = !clientMenuOpen"
+				>
+					<span class="client-select__text">
+						<span>{{
+							activeClient ? activeClient.name : t('clients.select.empty')
+						}}</span>
+						<small v-if="activeClient">
+							{{ getPatchTypeLabel(activeClient.patchListType, t) }}
+						</small>
+					</span>
+					<ChevronDown :size="16" />
+				</button>
+				<div
+					v-if="clientMenuOpen && !clientSwitchDisabled"
+					class="account-select__menu client-select__menu"
+				>
+					<button
+						v-for="client in settings?.clients ?? []"
+						:key="client.id"
+						class="account-select__option"
+						:class="{
+							'account-select__option--active': client.id === settings?.activeClientId
+						}"
+						type="button"
+						@click="selectClient(client.id)"
+					>
+						<span class="client-select__text">
+							<span>{{ client.name }}</span>
+							<small>{{ getPatchTypeLabel(client.patchListType, t) }}</small>
+						</span>
+						<Check v-if="client.id === settings?.activeClientId" :size="16" />
+					</button>
+					<button
+						class="account-select__option account-select__option--add"
+						type="button"
+						@click="addClient"
+					>
+						<span>{{ t('clients.add') }}</span>
+						<Plus :size="16" />
+					</button>
+				</div>
+			</div>
 			<div class="locale-select" @focusout="closeLocaleMenu">
-				<span>{{ t('locale.label') }}</span>
 				<button
 					class="locale-select__button"
 					type="button"
+					:title="t('locale.label')"
+					:aria-label="t('locale.label')"
 					:aria-expanded="localeMenuOpen"
 					@click="localeMenuOpen = !localeMenuOpen"
 				>

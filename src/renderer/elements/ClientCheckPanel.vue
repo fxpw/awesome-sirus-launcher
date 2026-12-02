@@ -4,18 +4,33 @@ import { Check, ChevronDown } from '@lucide/vue'
 import type {
 	ClientCheckResult,
 	ClientCheckProgress,
-	ClientPatchCheckFile,
 	ClientPatchFileInput,
-	ClientPatchManifestResult
+	ClientPatchManifestResult,
+	WowClient
 } from '@shared/contracts'
 import BaseButton from '@renderer/components/BaseButton.vue'
 import BasePanel from '@renderer/components/BasePanel.vue'
 import StatusBadge from '@renderer/components/StatusBadge.vue'
 import { useLocale } from '@renderer/composables/useLocale'
-import { createClientFileKey } from '@renderer/shared/clientPatchFiles'
+import {
+	countCheckedManifestFiles,
+	createClientFileRows,
+	type ClientFileRow
+} from '@renderer/shared/clientPatchFiles'
+import { getPatchTypeLabel } from '@renderer/shared/clients'
 import { isFocusLeaving } from '@renderer/shared/focus'
+import type { MessageKey } from '@renderer/shared/i18n'
+
+const statusLabelKeys: Record<ClientFileRow['status'], MessageKey> = {
+	pending: 'clientCheck.status.pending',
+	ok: 'clientCheck.status.ok',
+	missing: 'clientCheck.status.missing',
+	outdated: 'clientCheck.status.outdated',
+	obsolete: 'clientCheck.status.obsolete'
+}
 
 const props = defineProps<{
+	client: WowClient | null
 	manifest: ClientPatchManifestResult | null
 	result: ClientCheckResult | null
 	sourceUrls: readonly string[]
@@ -50,26 +65,19 @@ const largeSizeFormat = new Intl.NumberFormat(undefined, {
 const { t } = useLocale()
 const sourceOpen = ref(false)
 
-const checkedFilesByKey = computed(() => {
-	const files = new Map<string, ClientPatchCheckFile>()
-	for (const file of props.result?.files ?? []) files.set(createClientFileKey(file), file)
-
-	return files
-})
-
-const tableRows = computed(() =>
-	(props.manifest?.files ?? props.result?.files ?? []).map((file) => {
-		const key = createClientFileKey(file)
-		const status = checkedFilesByKey.value.get(key)?.status ?? 'pending'
-		return {
-			key,
-			file,
-			status,
-			size: fileSize(file.expectedSize),
-			statusLabel:
-				status === 'pending' ? t('clientCheck.status.pending') : t(statusLabelKey(status))
-		}
-	})
+const tableRows = computed(() => createClientFileRows(props.manifest, props.result))
+const targetLabel = computed(() =>
+	props.client
+		? t('clientCheck.target', {
+				name: props.client.name,
+				type: getPatchTypeLabel(
+					props.result?.patchListType ||
+						props.manifest?.patchListType ||
+						props.client.patchListType,
+					t
+				)
+			})
+		: ''
 )
 
 const problemCount = computed(
@@ -79,8 +87,8 @@ const summaryTone = computed(() =>
 	props.result ? (problemCount.value === 0 ? 'ok' : 'warning') : undefined
 )
 const canDownloadMissing = computed(() => problemCount.value > 0)
-const checkedCount = computed(() => props.result?.files.length ?? 0)
-const totalCount = computed(() => props.manifest?.total ?? props.result?.total ?? 0)
+const checkedCount = computed(() => countCheckedManifestFiles(props.result))
+const totalCount = computed(() => props.manifest?.total ?? checkedCount.value)
 const sourceDisabled = computed(
 	() =>
 		props.loadingManifest ||
@@ -105,12 +113,6 @@ const progressLabel = computed(() => {
 		total: props.progress.total
 	})
 })
-
-function statusLabelKey(status: ClientCheckResult['files'][number]['status']) {
-	if (status === 'missing') return 'clientCheck.status.missing'
-	if (status === 'outdated') return 'clientCheck.status.outdated'
-	return 'clientCheck.status.ok'
-}
 
 function fileSize(size: number): string {
 	const megabytes = size / 1024 / 1024
@@ -203,7 +205,9 @@ function closeSourceMenu(event: FocusEvent): void {
 					{{
 						downloadingAll
 							? t('clientCheck.downloadingAll')
-							: t('clientCheck.updateAll')
+							: result?.obsolete
+								? t('clientCheck.fixAll')
+								: t('clientCheck.updateAll')
 					}}
 				</BaseButton>
 			</div>
@@ -221,6 +225,7 @@ function closeSourceMenu(event: FocusEvent): void {
 				</StatusBadge>
 			</div>
 			<div class="client-check-summary__meta">
+				<strong v-if="targetLabel">{{ targetLabel }}</strong>
 				<span>{{ t('clientCheck.manifestLoaded', { total: totalCount }) }}</span>
 				<span class="path-text">{{ manifest?.sourceUrl ?? selectedSourceUrl }}</span>
 			</div>
@@ -252,7 +257,7 @@ function closeSourceMenu(event: FocusEvent): void {
 					<strong>{{ row.file.fileName }}</strong>
 					<span>{{ row.file.relativePath }}</span>
 				</div>
-				<span>{{ row.size }}</span>
+				<span>{{ fileSize(row.size) }}</span>
 				<StatusBadge
 					:tone="
 						row.status === 'ok'
@@ -262,9 +267,10 @@ function closeSourceMenu(event: FocusEvent): void {
 								: 'warning'
 					"
 				>
-					{{ row.statusLabel }}
+					{{ t(statusLabelKeys[row.status]) }}
 				</StatusBadge>
 				<BaseButton
+					v-if="row.status !== 'obsolete'"
 					variant="secondary"
 					:disabled="downloadingKey === row.key || downloadingAll"
 					@click="

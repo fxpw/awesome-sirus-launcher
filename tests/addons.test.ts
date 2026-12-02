@@ -1,4 +1,5 @@
-import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtemp } from 'node:fs/promises'
@@ -261,51 +262,89 @@ describe('addon service', () => {
 		}
 	})
 
-	it('installs an addon from its release archive for the checked version', async () => {
+	it('installs and updates an addon from its release archives', async () => {
 		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-release-'))
-		const wowPath = join(root, 'wow')
-		const addonPath = join(wowPath, 'Interface', 'AddOns', 'WhisperMessenger')
 		const downloads: string[] = []
+		let releaseVersion = 'v2.1.11'
 
 		try {
-			await mkdir(join(wowPath, 'Data'), { recursive: true })
-			await mkdir(join(wowPath, 'Interface'), { recursive: true })
-			await mkdir(join(wowPath, 'WTF'), { recursive: true })
-			await writeFile(join(wowPath, 'run.exe'), '')
-
+			const client = await createWowClient(root, 'wow')
 			const service = createAddonService(
 				() => root,
-				createMemorySettingsStore({ wowPath }),
+				createMemorySettingsStore({ wowPath: client.path }),
 				createMemorySecretStore(),
 				async (url) => {
 					downloads.push(url)
 				},
 				async (_archivePath, targetDir) => {
-					const archiveRoot = join(targetDir, 'WhisperMessenger')
-					await mkdir(archiveRoot, { recursive: true })
-					await writeFile(
-						join(archiveRoot, 'WhisperMessenger.toc'),
-						'## Version: v2.1.11\n'
+					await createAddonDir(
+						join(targetDir, 'WhisperMessenger'),
+						'WhisperMessenger',
+						releaseVersion
 					)
 				},
 				async (url) => {
-					if (url.endsWith('/WhisperMessenger.toc')) return '## Version: v2.1.11\n'
+					if (url.endsWith('/WhisperMessenger.toc'))
+						return `## Version: ${releaseVersion}\n`
 					throw new Error(`unexpected fetch: ${url}`)
 				}
 			)
 
 			const result = await service.install({ addonId: 'community:whispermessenger-sirus' })
-
-			expect(downloads).toEqual([
-				'https://github.com/AmonRay/WhisperMessenger-Sirus/releases/download/v2.1.11/WhisperMessenger-v2.1.11-sirus.zip'
-			])
 			expect(result.installedFolders).toEqual(['WhisperMessenger'])
 			expect(result.addon.installedVersion).toBe('v2.1.11')
+
+			releaseVersion = 'v2.1.12'
+			const updated = await service.updateAll()
+			expect(updated.installed.map(({ addon }) => addon.installedVersion)).toEqual([
+				'v2.1.12'
+			])
+			expect(updated.skipped).toEqual([])
+			expect(downloads).toEqual([
+				'https://github.com/AmonRay/WhisperMessenger-Sirus/releases/download/v2.1.11/WhisperMessenger-v2.1.11-sirus.zip',
+				'https://github.com/AmonRay/WhisperMessenger-Sirus/releases/download/v2.1.12/WhisperMessenger-v2.1.12-sirus.zip'
+			])
 			await expect(
-				readFile(join(addonPath, 'WhisperMessenger.toc'), 'utf8')
-			).resolves.toContain('v2.1.11')
+				readToc(join(client.addonsPath, 'WhisperMessenger'), 'WhisperMessenger')
+			).resolves.toContain('v2.1.12')
 		} finally {
-			vi.unstubAllGlobals()
+			await rm(root, { recursive: true, force: true })
+		}
+	})
+
+	it('rejects imported release archives outside the addon GitHub repository', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-release-import-'))
+		try {
+			const client = await createWowClient(root, 'wow')
+			const importPath = join(root, 'import.json')
+			await writeFile(
+				importPath,
+				JSON.stringify([
+					{
+						name: 'Imported',
+						githubUrl: 'https://github.com/example/addon',
+						repo: 'example/addon',
+						archiveUrl:
+							'https://example.com/example/addon/releases/download/v1/addon.zip'
+					}
+				])
+			)
+			const download = vi.fn(async () => undefined)
+			const service = createAddonService(
+				() => root,
+				createMemorySettingsStore({ wowPath: client.path }),
+				createMemorySecretStore(),
+				download,
+				async () => undefined
+			)
+
+			const { addons } = await service.importCustom(importPath)
+			await expect(service.install({ addonId: addons[0].id })).rejects.toThrow(
+				'GitHub Releases'
+			)
+			expect(download).not.toHaveBeenCalled()
+		} finally {
+			await rm(root, { recursive: true, force: true })
 		}
 	})
 
@@ -585,9 +624,512 @@ describe('addon service', () => {
 	})
 })
 
+describe('addon junctions', () => {
+	it('keeps junction folders of the active client untouched in normal mode', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-linked-'))
+		const client = await createWowClient(root, 'wow')
+		const devAddon = join(root, 'ElvUI v2', 'ElvUI')
+		await mkdir(join(root, 'ElvUI v2', '.git'), { recursive: true })
+		await createAddonDir(devAddon, 'ElvUI', 'dev')
+		await createAddonDir(join(client.addonsPath, 'ElvUI_Options'), 'ElvUI_Options', '1.0.0')
+		await symlink(devAddon, join(client.addonsPath, 'ElvUI'), 'junction')
+		const downloadFile = vi.fn(async () => undefined)
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore({ wowPath: client.path }),
+			createMemorySecretStore(),
+			downloadFile,
+			async () => undefined,
+			async () => '## Version: 99.0.0\n'
+		)
+
+		const listed = await service.list()
+
+		expect(listed.local).toBe(0)
+		expect(listed.addons.find((addon) => addon.id === 'community:elvui')).toMatchObject({
+			status: 'linked',
+			linkedFolders: ['ElvUI'],
+			clientLinks: []
+		})
+		await expect(service.install({ addonId: 'community:elvui' })).rejects.toThrow('junction')
+
+		const updated = await service.updateAll()
+
+		expect(updated.skipped.map((addon) => addon.id)).toContain('community:elvui')
+		expect(downloadFile).not.toHaveBeenCalled()
+		expect((await lstat(join(client.addonsPath, 'ElvUI'))).isSymbolicLink()).toBe(true)
+		await expect(readToc(devAddon, 'ElvUI')).resolves.toContain('dev')
+	})
+
+	it('never replaces a junction with a copy while installing archive folders', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-install-link-'))
+		const client = await createWowClient(root, 'wow')
+		const devAddon = join(root, 'dev', 'Linked')
+		await createAddonDir(devAddon, 'Linked', 'dev')
+		await symlink(devAddon, join(client.addonsPath, 'Linked'), 'junction')
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore({ wowPath: client.path }),
+			createMemorySecretStore(),
+			async () => undefined,
+			async (_archivePath, targetDir) => {
+				await createAddonDir(join(targetDir, 'custom-main', 'Custom'), 'Custom', '1.0.0')
+				await createAddonDir(join(targetDir, 'custom-main', 'Linked'), 'Linked', '1.0.0')
+			}
+		)
+		await service.addCustom({ name: 'Custom', githubUrl: 'https://github.com/example/custom' })
+
+		const result = await service.install({ addonId: 'custom:custom:1' })
+
+		expect(result.installedFolders).toEqual(['Custom'])
+		expect(result.skippedGitFolders).toEqual(['Linked'])
+		expect((await lstat(join(client.addonsPath, 'Linked'))).isSymbolicLink()).toBe(true)
+		await expect(readToc(devAddon, 'Linked')).resolves.toContain('dev')
+	})
+
+	it('ignores custom addon folders that would escape the AddOns folder', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-unsafe-folder-'))
+		const client = await createWowClient(root, 'wow')
+		const interfaceMarker = join(client.path, 'Interface', 'keep.txt')
+		await writeFile(interfaceMarker, 'keep')
+		await writeFile(
+			join(root, 'custom-addons.json'),
+			JSON.stringify([
+				{
+					id: 'custom:unsafe:1',
+					source: 'custom',
+					name: 'Unsafe',
+					branch: 'main',
+					folders: ['..'],
+					githubUrl: 'https://github.com/example/unsafe',
+					repo: 'example/unsafe'
+				}
+			])
+		)
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore({ wowPath: client.path }),
+			createMemorySecretStore(),
+			async () => undefined,
+			async (_archivePath, targetDir) =>
+				createAddonDir(join(targetDir, 'unsafe-main', 'Unsafe'), 'Unsafe', '1.0.0')
+		)
+
+		const deleted = await service.delete({ addonId: 'custom:unsafe:1' })
+
+		expect(deleted.deletedFolders).toEqual([])
+		await expect(service.install({ addonId: 'custom:unsafe:1' })).rejects.toThrow(
+			'В архиве не найдены папки аддона'
+		)
+		await expect(readFile(interfaceMarker, 'utf8')).resolves.toBe('keep')
+		expect(existsSync(client.addonsPath)).toBe(true)
+	})
+
+	it('removes only the junction on delete and refuses folders with .git', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-delete-link-'))
+		const client = await createWowClient(root, 'wow')
+		const devAddon = join(root, 'dev', 'ElvUI')
+		const gitAddon = join(client.addonsPath, 'AckisRecipeList')
+		await createAddonDir(devAddon, 'ElvUI', 'dev')
+		await symlink(devAddon, join(client.addonsPath, 'ElvUI'), 'junction')
+		await createAddonDir(join(client.addonsPath, 'ElvUI_Options'), 'ElvUI_Options', '1.0.0')
+		await createAddonDir(gitAddon, 'AckisRecipeList', 'git')
+		await mkdir(join(gitAddon, '.git'))
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore({ wowPath: client.path }),
+			createMemorySecretStore(),
+			async () => undefined,
+			async () => undefined
+		)
+
+		const result = await service.delete({ addonId: 'community:elvui' })
+
+		expect(result.deletedFolders).toEqual(['ElvUI', 'ElvUI_Options'])
+		expect(existsSync(join(client.addonsPath, 'ElvUI'))).toBe(false)
+		expect(existsSync(join(client.addonsPath, 'ElvUI_Options'))).toBe(false)
+		await expect(readToc(devAddon, 'ElvUI')).resolves.toContain('dev')
+		await expect(service.delete({ addonId: 'community:ackisrecipelist' })).rejects.toThrow(
+			'.git'
+		)
+		await expect(readToc(gitAddon, 'AckisRecipeList')).resolves.toContain('git')
+	})
+
+	it('installs into the store and links clients without replacing copies', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-store-install-'))
+		const main = await createWowClient(root, 'main')
+		const test = await createWowClient(root, 'test')
+		await createAddonDir(join(test.addonsPath, 'AeonoPlates'), 'AeonoPlates', 'copy')
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore(createJunctionSettings(root, [main, test])),
+			createMemorySecretStore(),
+			async () => undefined,
+			async (_archivePath, targetDir) =>
+				createAddonDir(join(targetDir, 'AeonoPlates-main'), 'AeonoPlates', '1.0.0'),
+			async () => '## Version: 1.0.0\n'
+		)
+
+		const result = await service.install({ addonId: 'community:aeonoplates' })
+		const repeated = await service.install({
+			addonId: 'community:aeonoplates',
+			clientIds: ['main', 'test']
+		})
+
+		expect(result.linkedClientIds).toEqual(['main'])
+		expect(result.addon).toMatchObject({
+			status: 'installed',
+			installedVersion: '1.0.0',
+			clientLinks: [
+				{ clientId: 'main', state: 'linked' },
+				{ clientId: 'test', state: 'copy' }
+			]
+		})
+		await expect(readToc(join(root, 'store', 'AeonoPlates'), 'AeonoPlates')).resolves.toContain(
+			'1.0.0'
+		)
+		expect((await lstat(join(main.addonsPath, 'AeonoPlates'))).isSymbolicLink()).toBe(true)
+		expect(repeated.linkedClientIds).toEqual(['main'])
+		await expect(
+			readToc(join(test.addonsPath, 'AeonoPlates'), 'AeonoPlates')
+		).resolves.toContain('copy')
+		await expect(
+			service.install({ addonId: 'community:aeonoplates', clientIds: ['unknown'] })
+		).rejects.toThrow('Клиент не найден')
+	})
+
+	it('links, replaces and unlinks a store addon per client', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-set-clients-'))
+		const main = await createWowClient(root, 'main')
+		const test = await createWowClient(root, 'test')
+		const other = await createWowClient(root, 'other')
+		const storeAddon = join(root, 'store', 'AeonoPlates')
+		const devAddon = join(root, 'dev', 'AeonoPlates')
+		const removedAddon = join(root, 'removed', 'AeonoPlates')
+		const trashDir = join(root, 'trash')
+		await createAddonDir(storeAddon, 'AeonoPlates', '1.0.0')
+		await createAddonDir(devAddon, 'AeonoPlates', 'dev')
+		await createAddonDir(removedAddon, 'AeonoPlates', 'removed')
+		await createAddonDir(join(test.addonsPath, 'AeonoPlates'), 'AeonoPlates', 'copy')
+		await symlink(removedAddon, join(main.addonsPath, 'AeonoPlates'), 'junction')
+		await symlink(devAddon, join(other.addonsPath, 'AeonoPlates'), 'junction')
+		await rm(removedAddon, { recursive: true })
+		await mkdir(trashDir)
+		const trashItem = vi.fn(async (path: string) => rename(path, join(trashDir, 'AeonoPlates')))
+		const settings = createJunctionSettings(root, [
+			main,
+			test,
+			other,
+			{ id: 'missing', path: join(root, 'missing') }
+		])
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore(settings),
+			createMemorySecretStore(),
+			async () => undefined,
+			async () => undefined,
+			async () => '## Version: 1.0.0\n',
+			trashItem
+		)
+		const addonId = 'community:aeonoplates'
+
+		const untouched = await service.setClients({ addonId, clientIds: [] })
+
+		expect(untouched.unlinkedClientIds).toEqual([])
+		expect(untouched.addon.clientLinks).toEqual([
+			{ clientId: 'main', state: 'broken' },
+			{ clientId: 'test', state: 'copy' },
+			{ clientId: 'other', state: 'external' },
+			{ clientId: 'missing', state: 'unavailable' }
+		])
+
+		const linked = await service.setClients({
+			addonId,
+			clientIds: ['main', 'test', 'other', 'missing']
+		})
+
+		expect(linked.linkedClientIds).toEqual(['main'])
+		expect(linked.skipped.map((skip) => skip.clientId)).toEqual(['test', 'other', 'missing'])
+		expect(trashItem).not.toHaveBeenCalled()
+		await expect(
+			readToc(join(test.addonsPath, 'AeonoPlates'), 'AeonoPlates')
+		).resolves.toContain('copy')
+		await expect(
+			readToc(join(other.addonsPath, 'AeonoPlates'), 'AeonoPlates')
+		).resolves.toContain('dev')
+
+		const replaced = await service.setClients({
+			addonId,
+			clientIds: ['main', 'test', 'other'],
+			replace: true
+		})
+
+		expect(replaced.linkedClientIds).toEqual(['main', 'test', 'other'])
+		expect(trashItem).toHaveBeenCalledWith(join(test.addonsPath, 'AeonoPlates'))
+		await expect(readToc(join(trashDir, 'AeonoPlates'), 'AeonoPlates')).resolves.toContain(
+			'copy'
+		)
+		await expect(
+			readToc(join(other.addonsPath, 'AeonoPlates'), 'AeonoPlates')
+		).resolves.toContain('1.0.0')
+		await expect(readToc(devAddon, 'AeonoPlates')).resolves.toContain('dev')
+
+		const unlinked = await service.setClients({ addonId, clientIds: ['test'] })
+
+		expect(unlinked.unlinkedClientIds).toEqual(['main', 'other'])
+		expect(existsSync(join(main.addonsPath, 'AeonoPlates'))).toBe(false)
+		expect((await lstat(join(test.addonsPath, 'AeonoPlates'))).isSymbolicLink()).toBe(true)
+		await expect(readToc(storeAddon, 'AeonoPlates')).resolves.toContain('1.0.0')
+	})
+
+	it('never sends a client folder with .git to the trash when replacing it with a link', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-set-clients-git-'))
+		const main = await createWowClient(root, 'main')
+		await createAddonDir(join(root, 'store', 'AeonoPlates'), 'AeonoPlates', '1.0.0')
+		const repoCopy = join(main.addonsPath, 'AeonoPlates')
+		await createAddonDir(repoCopy, 'AeonoPlates', 'repo')
+		await mkdir(join(repoCopy, '.git'))
+		const trashItem = vi.fn(async () => undefined)
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore(createJunctionSettings(root, [main])),
+			createMemorySecretStore(),
+			async () => undefined,
+			async () => undefined,
+			async () => '## Version: 1.0.0\n',
+			trashItem
+		)
+
+		const result = await service.setClients({
+			addonId: 'community:aeonoplates',
+			clientIds: ['main'],
+			replace: true
+		})
+
+		expect(result.linkedClientIds).toEqual([])
+		expect(result.skipped).toEqual([
+			{ clientId: 'main', reason: 'AeonoPlates: в папке есть .git — уберите её вручную' }
+		])
+		expect(trashItem).not.toHaveBeenCalled()
+		expect((await lstat(repoCopy)).isSymbolicLink()).toBe(false)
+		await expect(readToc(repoCopy, 'AeonoPlates')).resolves.toContain('repo')
+	})
+
+	it('validates set-clients requests', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-set-clients-errors-'))
+		const main = await createWowClient(root, 'main')
+		const settings = createJunctionSettings(root, [main])
+		const createService = (patch: Partial<LauncherSettings>) =>
+			createAddonService(
+				() => root,
+				createMemorySettingsStore({ ...settings, ...patch }),
+				createMemorySecretStore(),
+				async () => undefined,
+				async () => undefined
+			)
+		const addonId = 'community:aeonoplates'
+
+		await expect(
+			createService({ addonLinksEnabled: false }).setClients({ addonId, clientIds: ['main'] })
+		).rejects.toThrow('Включите установку аддонов через junction в настройках')
+		await expect(
+			createService({}).setClients({ addonId, clientIds: ['unknown'] })
+		).rejects.toThrow('Клиент не найден')
+		await expect(
+			createService({}).setClients({ addonId, clientIds: ['main'] })
+		).rejects.toThrow('Сначала установите аддон')
+	})
+
+	it('removes store junctions from every client before deleting the store copy', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-store-delete-'))
+		const main = await createWowClient(root, 'main')
+		const test = await createWowClient(root, 'test')
+		const storeAddon = join(root, 'store', 'AeonoPlates')
+		const devAddon = join(root, 'dev', 'AeonoPlates')
+		await createAddonDir(storeAddon, 'AeonoPlates', '1.0.0')
+		await createAddonDir(devAddon, 'AeonoPlates', 'dev')
+		await symlink(storeAddon, join(main.addonsPath, 'AeonoPlates'), 'junction')
+		await symlink(devAddon, join(test.addonsPath, 'AeonoPlates'), 'junction')
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore(createJunctionSettings(root, [main, test])),
+			createMemorySecretStore(),
+			async () => undefined,
+			async () => undefined
+		)
+
+		const result = await service.delete({ addonId: 'community:aeonoplates' })
+
+		expect(result.deletedFolders).toEqual(['AeonoPlates'])
+		expect(result.addon.clientLinks).toEqual([
+			{ clientId: 'main', state: 'missing' },
+			{ clientId: 'test', state: 'external' }
+		])
+		expect(existsSync(storeAddon)).toBe(false)
+		expect(existsSync(join(main.addonsPath, 'AeonoPlates'))).toBe(false)
+		await expect(
+			readToc(join(test.addonsPath, 'AeonoPlates'), 'AeonoPlates')
+		).resolves.toContain('dev')
+	})
+
+	it('updates store copies without linking clients in junction mode', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-store-update-'))
+		const main = await createWowClient(root, 'main')
+		const test = await createWowClient(root, 'test')
+		const storeAddon = join(root, 'store', 'AckisRecipeList')
+		await createAddonDir(storeAddon, 'AckisRecipeList', '1.0.0')
+		await symlink(storeAddon, join(main.addonsPath, 'AckisRecipeList'), 'junction')
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore(createJunctionSettings(root, [main, test])),
+			createMemorySecretStore(),
+			async () => undefined,
+			async (_archivePath, targetDir) =>
+				createAddonDir(
+					join(targetDir, 'AckisRecipeList-for-sirus-master', 'AckisRecipeList'),
+					'AckisRecipeList',
+					'2.0.0'
+				),
+			async () => '## Version: 2.0.0\n'
+		)
+
+		const result = await service.updateAll()
+
+		expect(result.total).toBe(1)
+		expect(result.installed[0]).toMatchObject({
+			installedFolders: ['AckisRecipeList'],
+			linkedClientIds: []
+		})
+		expect((await lstat(join(main.addonsPath, 'AckisRecipeList'))).isSymbolicLink()).toBe(true)
+		await expect(
+			readToc(join(main.addonsPath, 'AckisRecipeList'), 'AckisRecipeList')
+		).resolves.toContain('2.0.0')
+		expect(existsSync(join(test.addonsPath, 'AckisRecipeList'))).toBe(false)
+	})
+
+	it('lists local addons from explicit and implicit sources with a bounded scan', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-local-'))
+		const main = await createWowClient(root, 'main')
+		const test = await createWowClient(root, 'test')
+		const elvuiRepo = join(root, 'dev', 'ElvUI v2')
+		const questieRepo = join(root, 'dev', 'Questie for Sirus')
+		const elsewhere = join(root, 'elsewhere', 'Elsewhere')
+		await mkdir(join(elvuiRepo, '.git'), { recursive: true })
+		await createAddonDir(join(elvuiRepo, 'ElvUI'), 'ElvUI', 'dev')
+		await createAddonDir(join(elvuiRepo, 'ElvUI_Options'), 'ElvUI_Options', 'dev')
+		await createAddonDir(join(elvuiRepo, 'node_modules', 'Package'), 'Package', '1')
+		await createAddonDir(join(elvuiRepo, '.github', 'Hidden'), 'Hidden', '1')
+		await createAddonDir(join(elvuiRepo, 'a', 'b', 'c', 'd', 'Deep'), 'Deep', '1')
+		await createAddonDir(elsewhere, 'Elsewhere', '1')
+		await symlink(elsewhere, join(elvuiRepo, 'Elsewhere'), 'junction')
+		await mkdir(join(questieRepo, '.git'), { recursive: true })
+		await createAddonDir(join(questieRepo, 'QuestieSirus'), 'Questie for Sirus', '4.0.0')
+		await symlink(
+			join(questieRepo, 'QuestieSirus'),
+			join(main.addonsPath, 'Questie for Sirus'),
+			'junction'
+		)
+		const service = createAddonService(
+			() => root,
+			createMemorySettingsStore(
+				createJunctionSettings(root, [main, test], { addonSourcePaths: [elvuiRepo] })
+			),
+			createMemorySecretStore(),
+			async () => undefined,
+			async () => undefined
+		)
+
+		const listed = await service.list()
+		const local = listed.addons.filter((addon) => addon.source === 'local')
+
+		expect(listed.local).toBe(2)
+		expect(local).toEqual([
+			expect.objectContaining({
+				id: `local:${elvuiRepo.toLowerCase()}`,
+				name: 'ElvUI v2',
+				folders: ['ElvUI', 'ElvUI_Options'],
+				localPath: elvuiRepo,
+				status: 'installed',
+				clientLinks: [
+					{ clientId: 'main', state: 'missing' },
+					{ clientId: 'test', state: 'missing' }
+				]
+			}),
+			expect.objectContaining({
+				name: 'Questie for Sirus',
+				folders: ['Questie for Sirus'],
+				localPath: questieRepo,
+				installedVersion: '4.0.0',
+				linkedFolders: ['Questie for Sirus'],
+				clientLinks: [
+					{ clientId: 'main', state: 'linked' },
+					{ clientId: 'test', state: 'missing' }
+				]
+			})
+		])
+
+		const questieId = local[1].id
+		await expect(service.install({ addonId: questieId })).rejects.toThrow('Локальный')
+		await expect(service.delete({ addonId: questieId })).rejects.toThrow('Локальный')
+
+		const linked = await service.setClients({ addonId: questieId, clientIds: ['main', 'test'] })
+
+		expect(linked.linkedClientIds).toEqual(['main', 'test'])
+		expect(linked.addon.clientLinks).toEqual([
+			{ clientId: 'main', state: 'linked' },
+			{ clientId: 'test', state: 'linked' }
+		])
+		await expect(
+			readToc(join(test.addonsPath, 'Questie for Sirus'), 'Questie for Sirus')
+		).resolves.toContain('4.0.0')
+	})
+})
+
+interface TestWowClient {
+	id: string
+	path: string
+	addonsPath: string
+}
+
+async function createWowClient(root: string, id: string): Promise<TestWowClient> {
+	const wowPath = join(root, id)
+	const addonsPath = join(wowPath, 'Interface', 'AddOns')
+	await mkdir(join(wowPath, 'Data'), { recursive: true })
+	await mkdir(join(wowPath, 'WTF'), { recursive: true })
+	await mkdir(addonsPath, { recursive: true })
+	await writeFile(join(wowPath, 'run.exe'), '')
+	return { id, path: wowPath, addonsPath }
+}
+
+async function createAddonDir(dirPath: string, tocName: string, version: string): Promise<void> {
+	await mkdir(dirPath, { recursive: true })
+	await writeFile(join(dirPath, `${tocName}.toc`), `## Version: ${version}\n`)
+}
+
+function readToc(dirPath: string, tocName: string): Promise<string> {
+	return readFile(join(dirPath, `${tocName}.toc`), 'utf8')
+}
+
+function createJunctionSettings(
+	root: string,
+	clients: Array<Pick<TestWowClient, 'id' | 'path'>>,
+	patch: Partial<LauncherSettings> = {}
+): Partial<LauncherSettings> {
+	return {
+		wowPath: clients[0].path,
+		clients: clients.map(({ id, path }) => ({ id, name: id, path, patchListType: '' })),
+		activeClientId: clients[0].id,
+		addonLinksEnabled: true,
+		addonStorePath: join(root, 'store'),
+		...patch
+	}
+}
+
 function createMemorySettingsStore(patch: Partial<LauncherSettings>): SettingsStore {
 	const settings: LauncherSettings = {
 		wowPath: '',
+		clients: [],
+		activeClientId: '',
 		wtfBackupPath: '',
 		closeOnLaunch: false,
 		checkClientBeforeLaunch: true,
@@ -595,6 +1137,9 @@ function createMemorySettingsStore(patch: Partial<LauncherSettings>): SettingsSt
 		allowPrereleaseUpdates: false,
 		githubProxyEnabled: false,
 		githubProxyUrl: '',
+		addonLinksEnabled: false,
+		addonStorePath: '',
+		addonSourcePaths: [],
 		...patch
 	}
 
@@ -604,6 +1149,10 @@ function createMemorySettingsStore(patch: Partial<LauncherSettings>): SettingsSt
 		},
 		async save(nextPatch) {
 			Object.assign(settings, nextPatch)
+			return settings
+		},
+		async update(mutator) {
+			Object.assign(settings, mutator(settings))
 			return settings
 		}
 	}

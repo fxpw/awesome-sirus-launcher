@@ -13,14 +13,14 @@ Use this skill to keep launcher backend code safe, testable, and consistent. Kee
 
 Current module boundaries (`src/core/<domain>` for pure rules, `src/main/<domain>` for side effects):
 
-- `settings`: read/write launcher config (`settings.json` in app data) and the selected WoW path.
+- `settings`: read/write launcher config (`settings.json` in app data): the list of WoW clients (`clients`, `activeClientId`; `wowPath` is derived from the active client), the addon store and local addon source folders. Writes go through a queue (`save`/`update`).
 - `secrets`: store GitHub token and account passwords through Electron `safeStorage`.
 - `accounts`: store local account profiles, protect saved passwords, and update `WTF/Config.wtf` before launch.
 - `wow`: validate the WoW directory and derive `WTF`, `Data/ruRU`, `Interface/AddOns`, and `run.exe` paths.
 - `downloads`, `files`, `archive`: download to a file, fetch JSON, stream MD5, read/write JSON atomically, move files, zip/unzip with path checks.
 - `clientPatches`: fetch patch manifests with mirror fallback, normalize paths, stream MD5 checks with a cache, download missing or mismatched files.
 - `fpsPatch`: install `patch-ruRU-[.mpq` into `Data/ruRU`.
-- `addons`, `github`: download GitHub repository source zip archives through the GitHub network session (proxy, token, diagnostics), unpack them safely, strip the top archive folder, and install real addon folders.
+- `addons`, `github`: download GitHub repository source ZIPs and release ZIP assets through the GitHub network session (proxy, token, diagnostics), unpack them safely, strip the top archive folder, and install real addon folders. In junction mode addons are installed into the addon store and linked into clients with junctions (`src/core/addons/addonLinks.ts` for rules, `src/main/addons/addonLinks.ts` for filesystem primitives).
 - `backup`: zip, list, restore, and safety-backup `WTF`.
 - `launcher`: start WoW without blocking the UI.
 - `updater`: check GitHub Releases, compare launcher versions, download update assets, and trigger installation.
@@ -97,13 +97,15 @@ Emit progress events from main to renderer. Keep cancellation cooperative and ma
 
 ## Domain Rules
 
-- Fetch client MD5 manifests from `https://s-patches.pro/api/client/patches`, then `https://s-patches.ru/api/client/patches`, then `https://sirus.world/api/client/patches`.
+- Fetch client MD5 manifests from `https://s-patches.pro/api/client/patches`, then `https://s-patches.ru/api/client/patches`, then `https://sirus.world/api/client/patches`, always with `?type=<patchListType>` of the active client (`LIVE` standard UI, `PTR` Dragonflight UI). The list of types comes from `/api/client/list` on the same hosts; `TEST` (Sirus Reborn) is hidden. An empty type is detected from local file sizes before the first manifest request.
+- Files from the manifest `delete` list are matched against real on-disk names case-sensitively (the list contains `patch-A.mpq` while live patches are `patch-a.mpq`, and NTFS is case-insensitive), never touch files the manifest still lists or the FPS patch, and are deleted only by the explicit fix-all action.
 - Install the FPS patch as `<wowPath>/Data/ruRU/patch-ruRU-[.mpq`.
 - Order FPS patch sources with `orderFpsPatchSourceUrls`: when the HTTPS manifest provides an MD5 hash, try `http://d1st4r.stream/patch/patch-ruRU-[.mpq` first and `https://d1st4r.ru/patch/patch-ruRU-[.mpq` second; without a hash keep HTTPS first and the HTTP mirror as the fallback.
-- Download GitHub addons as repository source zip files, not release assets for the MVP.
+- Download GitHub addons as repository source ZIPs by default. A catalog entry can specify a release ZIP from the same GitHub repository using `archiveUrl`. Resolve an optional `{version}` placeholder using the TOC at `versionUrl`.
 - Support an optional GitHub token for addon downloads/API calls to raise rate limits. Store it as a secret, use `Authorization: Bearer ...`, never log it, and keep addon downloads working without it when possible.
 - After unpacking a GitHub source zip, do not install the top folder like `{repo}-{branch}`. Find folders containing `.toc` and move those addon folders into `<wowPath>/Interface/AddOns`.
-- Back up `<wowPath>/WTF` into timestamped zip archives.
+- Back up `<wowPath>/WTF` into timestamped zip archives. Every client has its own backups: `<wowPath>/wtf_backup` by default, `<custom>/<clientId>` with a custom folder (client `main` keeps `<custom>`).
+- Junctions: create with `symlink(target, path, 'junction')`; remove only after `lstat().isSymbolicLink()`; a real addon copy in a client is replaced only with explicit confirmation and goes to the Recycle Bin (`shell.trashItem`); a junction folder is never replaced by a downloaded copy.
 - For multi-account launch, update `<wowPath>/WTF/Config.wtf` with `SET accountName "login"` and `SET readTerminationWithoutNotice "password"` immediately before launching the game.
 - For launcher auto-update, compare the app version with GitHub Releases and ignore pre-releases unless the hidden `allowPrereleaseUpdates` flag is set in `settings.json` (no UI toggle on purpose). Download to a temporary file and check size and the `MZ` executable signature before running it. Checksum/signature validation and a manual fallback to the release page are not implemented yet.
 - Never log saved passwords or write them to plaintext launcher logs/settings. Prefer OS-protected storage for secrets.

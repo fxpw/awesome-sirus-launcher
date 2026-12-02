@@ -27,11 +27,11 @@ const { t } = useLocale()
 	<footer class="footerbar">
 		<div class="footerbar__actions">
 			<BaseButton
-				:variant="checkingClient ? 'danger' : 'primary'"
+				:variant="checkingClient ? 'danger' : 'secondary'"
 				@click="checkingClient ? $emit('cancelClientCheck') : $emit('checkClient')"
 			>
-				<X v-if="checkingClient" :size="16" />
-				<SearchCheck v-else :size="16" />
+				<X v-if="checkingClient" :size="15" />
+				<SearchCheck v-else :size="15" />
 				{{ checkingClient ? t('clientCheck.stop') : t('footer.checkClient') }}
 			</BaseButton>
 			<BaseButton
@@ -39,7 +39,7 @@ const { t } = useLocale()
 				:disabled="checkingAddons"
 				@click="$emit('checkAddons')"
 			>
-				<Puzzle :size="16" />
+				<Puzzle :size="15" />
 				{{
 					checkingAddons
 						? t('footer.checkingAddons')
@@ -53,13 +53,12 @@ const { t } = useLocale()
 			{{ statusText }}
 		</div>
 		<BaseButton
-			variant="icon"
+			variant="accent"
 			:disabled="!canLaunchGame || launchingGame"
-			:aria-label="t('game.launch')"
-			:title="t('game.launch')"
 			@click="$emit('launchGame')"
 		>
-			<Play :size="20" />
+			<Play :size="16" />
+			{{ launchingGame ? t('game.launching') : t('game.launch') }}
 		</BaseButton>
 	</footer>
 </template>

@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { downloadFile } from '../src/main/downloads/downloadFile'
+import { fetchJson } from '../src/main/downloads/fetchJson'
 
 const stalledMessage = /Источник перестал отдавать данные/
 
@@ -85,5 +86,24 @@ describe('download file', () => {
 		await expect(download.result).resolves.toBeUndefined()
 		expect(sent).toBe(5)
 		expect([...(await readFile(targetPath))]).toEqual([1, 2, 3, 4, 5])
+	})
+
+	it('gives up a JSON request that sends no response headers', async () => {
+		vi.stubGlobal(
+			'fetch',
+			(_url: string, init: RequestInit) =>
+				new Promise((_resolve, reject) => {
+					init.signal?.addEventListener('abort', () => reject(init.signal?.reason))
+				})
+		)
+
+		const request = fetchJson('https://example.test/api/client/list')
+		const settled = vi.fn()
+		request.then(settled, settled)
+		await vi.advanceTimersByTimeAsync(19_000)
+		expect(settled).not.toHaveBeenCalled()
+
+		await vi.advanceTimersByTimeAsync(2_000)
+		await expect(request).rejects.toThrow('Источник не ответил за 20 с')
 	})
 })

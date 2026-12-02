@@ -1,4 +1,8 @@
-import { join, normalize, resolve, isAbsolute, relative } from 'node:path'
+import { join, normalize, posix, resolve, isAbsolute, relative } from 'node:path'
+import type { ClientPatchListType } from '@shared/contracts'
+import { defaultClientPatchListType } from '@shared/contracts'
+import { fpsPatchFileName } from '@core/fpsPatch/fpsPatch'
+import { isRecord } from '@core/isRecord'
 
 export interface ClientPatchManifestFile {
 	fileName: string
@@ -9,21 +13,143 @@ export interface ClientPatchManifestFile {
 	updatedAt?: string
 }
 
+export interface ClientPatchTypeManifest {
+	type: string
+	patches: ClientPatchManifestFile[]
+}
+
+type ClientPatchFileLocation = Pick<ClientPatchManifestFile, 'fileName' | 'relativePath'>
+
+const clientPatchListTypePattern = /^[A-Z0-9_-]{1,32}$/
+const hiddenClientPatchListType = 'TEST'
+const fpsPatchRelativePath = `Data/ruRU/${fpsPatchFileName}`
+
+export const fallbackClientPatchListTypes: ClientPatchListType[] = [
+	{ type: 'LIVE', name: '' },
+	{ type: 'PTR', name: '' }
+]
+
 export function normalizeClientPatchManifest(raw: unknown): ClientPatchManifestFile[] {
 	const items = Array.isArray(raw) ? raw : getRecordArray(raw, 'patches')
 
 	return items.map(normalizeClientPatchFile)
 }
 
+export function normalizeClientPatchListType(value: unknown): string {
+	if (typeof value !== 'string') return ''
+	const type = value.trim().toUpperCase()
+	return clientPatchListTypePattern.test(type) ? type : ''
+}
+
+export function readClientPatchManifestListType(raw: unknown): string {
+	return isRecord(raw) ? normalizeClientPatchListType(raw.patch_list_type) : ''
+}
+
+export function normalizeClientPatchTypes(raw: unknown): ClientPatchListType[] {
+	const items = Array.isArray(raw)
+		? raw
+		: isRecord(raw) && Array.isArray(raw.patch_lists)
+			? raw.patch_lists
+			: isRecord(raw) && Array.isArray(raw.data)
+				? raw.data
+				: undefined
+	if (!items) throw new Error('Некорректный список типов клиента')
+
+	const types = new Map<string, ClientPatchListType>()
+	for (const item of items) {
+		if (!isRecord(item)) continue
+		const type = normalizeClientPatchListType(item.type)
+		if (!type || type === hiddenClientPatchListType || types.has(type)) continue
+		types.set(type, {
+			type,
+			name: typeof item.name === 'string' ? item.name.trim() : '',
+			...(typeof item.release_at === 'string' ? { releaseAt: item.release_at } : {})
+		})
+	}
+	if (types.size === 0) throw new Error('Список типов клиента пуст')
+
+	return [...types.values()]
+}
+
+export function getClientPatchFileKey(patch: ClientPatchFileLocation): string {
+	return createSafeRelativePatchParts(patch.relativePath, patch.fileName).join('/').toLowerCase()
+}
+
+export function findClientPatchTypeEvidence(
+	manifests: ClientPatchTypeManifest[]
+): ClientPatchManifestFile[] {
+	return [...groupClientPatchFiles(manifests).values()]
+		.filter(isClientPatchTypeEvidence)
+		.flatMap((group) => group.find((patch) => patch !== undefined) ?? [])
+}
+
+export function detectClientPatchListType(
+	manifests: ClientPatchTypeManifest[],
+	localSizes: ReadonlyMap<string, number>
+): string {
+	const evidence = [...groupClientPatchFiles(manifests)].filter(([, group]) =>
+		isClientPatchTypeEvidence(group)
+	)
+	const scores = manifests.map(
+		(_manifest, index) =>
+			evidence.filter(
+				([key, group]) =>
+					group[index] !== undefined && localSizes.get(key) === group[index].size
+			).length
+	)
+	const bestScore = Math.max(0, ...scores)
+	const winners = manifests.filter((_manifest, index) => scores[index] === bestScore)
+	if (bestScore > 0 && winners.length === 1) return winners[0].type
+
+	return manifests.some((manifest) => manifest.type === defaultClientPatchListType)
+		? defaultClientPatchListType
+		: (manifests[0]?.type ?? defaultClientPatchListType)
+}
+
+export function normalizeClientPatchDeleteList(raw: unknown): string[] {
+	if (!isRecord(raw) || !Array.isArray(raw.delete)) return []
+
+	const paths = raw.delete.map((item) =>
+		isRecord(item) ? normalizeClientPatchDeletePath(item.path) : ''
+	)
+	return [...new Set(paths.filter(Boolean))]
+}
+
+export function normalizeClientPatchDeletePath(value: unknown): string {
+	if (typeof value !== 'string') return ''
+	const path = posix.normalize(value.replaceAll('\\', '/')).replace(/^\/+|\/+$/g, '')
+	const parts = path.split('/')
+	if (parts.some((part) => !part || part === '.' || part === '..' || part.includes(':'))) {
+		return ''
+	}
+
+	return path
+}
+
+export function selectClientPatchObsoleteCandidates(
+	deletePaths: string[],
+	patches: ClientPatchManifestFile[]
+): string[] {
+	if (patches.length === 0) return []
+
+	const keptPaths = new Set([
+		fpsPatchRelativePath.toLowerCase(),
+		...patches.map(getClientPatchFileKey)
+	])
+	return deletePaths.filter((path) => !keptPaths.has(path.toLowerCase()))
+}
+
 export function createClientPatchTargetPath(
 	wowPath: string,
-	patch: ClientPatchManifestFile
+	patch: ClientPatchFileLocation
 ): string {
 	const root = normalize(resolve(wowPath))
-	const safeRelativePath = createSafeRelativePatchPath(patch.relativePath, patch.fileName)
+	const safeRelativePath = join(
+		...createSafeRelativePatchParts(patch.relativePath, patch.fileName)
+	)
 	const targetPath = normalize(resolve(root, safeRelativePath))
 
-	if (!isPathInside(root, targetPath)) {
+	if (isAbsolute(safeRelativePath) || !isPathInside(root, targetPath)) {
 		throw new Error('Небезопасный путь файла клиента')
 	}
 
@@ -32,6 +158,27 @@ export function createClientPatchTargetPath(
 
 export function isExpectedMd5(actualMd5: string, expectedMd5: string): boolean {
 	return actualMd5.toLowerCase() === expectedMd5.toLowerCase()
+}
+
+function groupClientPatchFiles(
+	manifests: ClientPatchTypeManifest[]
+): Map<string, Array<ClientPatchManifestFile | undefined>> {
+	const groups = new Map<string, Array<ClientPatchManifestFile | undefined>>()
+	manifests.forEach((manifest, index) => {
+		for (const patch of manifest.patches) {
+			const key = getClientPatchFileKey(patch)
+			const group = groups.get(key) ?? manifests.map(() => undefined)
+			group[index] = patch
+			groups.set(key, group)
+		}
+	})
+
+	return groups
+}
+
+function isClientPatchTypeEvidence(group: Array<ClientPatchManifestFile | undefined>): boolean {
+	const [first, ...rest] = group
+	return rest.some((patch) => patch?.md5 !== first?.md5 || patch?.size !== first?.size)
 }
 
 function normalizeClientPatchFile(raw: unknown): ClientPatchManifestFile {
@@ -56,19 +203,16 @@ function normalizeClientPatchFile(raw: unknown): ClientPatchManifestFile {
 	}
 }
 
-function createSafeRelativePatchPath(relativePath: string, fileName: string): string {
+function createSafeRelativePatchParts(relativePath: string, fileName: string): string[] {
 	const cleanedPath = relativePath.replaceAll('\\', '/').replace(/^\/+/, '')
 	const cleanedFileName = fileName.replaceAll('\\', '/')
 	const parts = [...cleanedPath.split('/'), ...cleanedFileName.split('/')].filter(Boolean)
 
-	if (parts.length === 0 || parts.some((part) => part === '..' || /^[A-Za-z]:/.test(part))) {
+	if (parts.length === 0 || parts.some((part) => part === '..' || part.includes(':'))) {
 		throw new Error('Небезопасный путь файла клиента')
 	}
 
-	const candidate = join(...parts)
-	if (isAbsolute(candidate)) throw new Error('Небезопасный путь файла клиента')
-
-	return candidate
+	return parts
 }
 
 function getRecordArray(raw: unknown, key: string): unknown[] {

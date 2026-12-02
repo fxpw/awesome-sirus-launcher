@@ -10,6 +10,13 @@
 - `https://s-patches.ru/api/client/patches`
 - `https://sirus.world/api/client/patches`
 
+Фактический формат (проверено 1 декабря 2026 года):
+
+- Запрос с `?type=<тип>` возвращает список этого типа: `LIVE` — стандартный интерфейс, `PTR` — Dragonflight UI, `TEST` — 64-битная сборка Sirus Reborn. Без `type` сервер отдаёт список по умолчанию (`patch_list_type: "OLD"`). Неизвестный тип отвечает `404` с `{"error":"No patch list available for this type"}`.
+- Ответ: `{ patches: [{ filename, path, size, md5, updated_at, storage_path, host }], delete: [{ path }], patch_list_type }`. `delete` — пути вида `Data/patch-A.mpq`, которые нужно удалить с диска; регистр важен: рядом живут рабочие `Data/patch-a.mpq`.
+- Список типов: `GET /api/client/list` на тех же хостах → `{"patch_lists":[{"type":"LIVE","name":"1172","release_at":"..."},{"type":"PTR","name":"OBT Dragonflight UI12","release_at":"..."}]}`. Официальный лаунчер скрывает `TEST` и при недоступном типе переключается на `LIVE`.
+- Списки `LIVE` и `PTR` отличаются только пятью файлами `Data/ruRU` (`patch-ruRU-a/c/d/e/i`) — и MD5, и размером; по размерам лаунчер определяет тип клиента.
+
 Перед реализацией нужно сохранить пример ответа API в `docs/samples/patches-response.json` или в тестовый fixture. После этого зафиксировать:
 
 - поля файла;
@@ -83,18 +90,10 @@ export interface FpsPatchStatus {
 
 ## GitHub аддоны
 
-В MVP каталог аддонов можно хранить в `addons.catalog.json`. Аддоны скачиваются как zip архива кода GitHub-репозитория, а не из releases/assets.
+Каталог хранится в `src/shared/addons/addonCatalog.json`. По умолчанию лаунчер скачивает ZIP исходников ветки GitHub. Поле `archiveUrl` позволяет указать ZIP из GitHub Releases того же репозитория. Подстановка `{version}` использует версию из файла `.toc` по адресу `versionUrl`.
 
 ```ts
-export interface AddonCatalogItem {
-	id: string
-	name: string
-	repo: string
-	ref: string
-	installDir?: string
-	source: 'source-zip'
-	zipUrl?: string
-}
+type AddonDownloadFields = Pick<AddonCatalogEntry, 'repo' | 'branch' | 'versionUrl' | 'archiveUrl'>
 ```
 
 Правила:
@@ -112,7 +111,6 @@ export interface AddonCatalogItem {
 - не ставить верхнюю папку GitHub-архива в `Interface/AddOns`;
 - искать реальные папки аддонов по наличию `.toc`;
 - переносить найденные папки в `<wowPath>/Interface/AddOns`;
-- если `installDir` задан, использовать его как итоговое имя папки;
 - перед заменой существующей папки использовать временный backup или atomic replace;
 - обработать zip slip;
 - позволить ручную установку zip, если GitHub недоступен.

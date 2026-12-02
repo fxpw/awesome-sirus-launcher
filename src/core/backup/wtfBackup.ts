@@ -1,4 +1,5 @@
 import { join, normalize, resolve } from 'node:path'
+import { legacyWowClientId } from '../settings/launcherSettings'
 import { getWowPaths } from '../wow/wowPaths'
 
 export interface WtfBackupPlan {
@@ -56,9 +57,16 @@ export function createWtfBackupFileName(date = new Date()): string {
 	return `wtf-backup-${stamp}.zip`
 }
 
-export function resolveWtfBackupsDir(wowPath: string, customPath?: string): string {
+export function resolveWtfBackupsDir(
+	wowPath: string,
+	customPath?: string,
+	clientId?: string
+): string {
 	const trimmedCustom = customPath?.trim()
-	if (trimmedCustom) return normalize(resolve(trimmedCustom))
+	if (trimmedCustom) {
+		const customDir = normalize(resolve(trimmedCustom))
+		return clientId && clientId !== legacyWowClientId ? join(customDir, clientId) : customDir
+	}
 
 	const trimmedWow = wowPath.trim()
 	if (!trimmedWow) return ''

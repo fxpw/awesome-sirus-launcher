@@ -7,6 +7,7 @@ import {
 	appReleasesUrl,
 	selectInstallAsset
 } from '../src/main/updater/appUpdateService'
+import { defaultLauncherSettings } from '../src/core/settings/launcherSettings'
 import type { LauncherSettings } from '../src/shared/contracts'
 
 const fakeExecutable = Buffer.from('MZfake-windows-executable')
@@ -398,20 +399,12 @@ describe('app update service', () => {
 })
 
 function createSettingsStore(allowPrereleaseUpdates: boolean) {
-	const settings: LauncherSettings = {
-		wowPath: '',
-		wtfBackupPath: '',
-		closeOnLaunch: false,
-		checkClientBeforeLaunch: false,
-		autoUpdateAddons: false,
-		allowPrereleaseUpdates,
-		githubProxyEnabled: false,
-		githubProxyUrl: ''
-	}
+	const settings: LauncherSettings = { ...defaultLauncherSettings, allowPrereleaseUpdates }
 
 	return {
 		get: async () => settings,
-		save: async () => settings
+		save: async () => settings,
+		update: async () => settings
 	}
 }
 
