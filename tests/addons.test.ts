@@ -81,7 +81,7 @@ describe('addons core', () => {
 		expect(dbm?.folders).not.toContain('DBM-BronzeSanctuary')
 		expect(details).toMatchObject({
 			versionUrl:
-				'https://raw.githubusercontent.com/Accidev-Addons/Details_Sirus/master/Details/Details.toc',
+				'https://raw.githubusercontent.com/InnK-Addons/Details_Sirus/master/Details/Details.toc',
 			versionFolder: 'Details',
 			versionFile: 'Details.toc'
 		})
@@ -109,12 +109,12 @@ describe('addons core', () => {
 		const modules = addons.filter((addon) => addon.id.startsWith('community:elvui_'))
 
 		expect(elvui).toMatchObject({
-			repo: 'Accidev-Addons/ElvUI-for-Sirus',
+			repo: 'InnK-Addons/ElvUI-for-Sirus',
 			folders: ['ElvUI', 'ElvUI_Libraries', 'ElvUI_Options']
 		})
 		expect(modules.map((addon) => addon.repo).sort()).toEqual([
-			'Accidev-Addons/ElvUI_DmgAtNameplates',
-			'Accidev-Addons/ElvUI_WindTools'
+			'InnK-Addons/ElvUI_DmgAtNameplates',
+			'InnK-Addons/ElvUI_WindTools'
 		])
 	})
 
