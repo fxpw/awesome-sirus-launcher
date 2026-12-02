@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [1.0.35] - 2026-12-02
+
+### Changed
+
+- Обновлены адреса проверки версий AdiBags, ElvUI_DmgAtNameplates, ElvUI_WindTools и Wim: в их репозиториях аддон перенесён в отдельную папку.
+
 ## [1.0.34] - 2026-12-02
 
 ### Changed
