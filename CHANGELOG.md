@@ -6,6 +6,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Адреса аддонов каталога переведены на организацию InnK-Addons: Details, ElvUI, ElvUI_DmgAtNameplates, ElvUI_WindTools, WeakAuras, Wim и AdiBags теперь проверяются и скачиваются по новым адресам без редиректа.
+
 ## [1.0.33] - 2026-12-02
 
 ### Added
