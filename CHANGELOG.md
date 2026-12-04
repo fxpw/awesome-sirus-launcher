@@ -6,6 +6,12 @@
 
 ## [Unreleased]
 
+## [1.0.36] - 2026-12-04
+
+### Added
+
+- В каталог добавлены аддоны InnK-Addons: Bugsworth, ElvUI_AddOnSkins, MerfinUI (вместе с MerfinPlus и xCT+) и OPie.
+
 ## [1.0.35] - 2026-12-02
 
 ### Changed

@@ -113,6 +113,7 @@ describe('addons core', () => {
 			folders: ['ElvUI', 'ElvUI_Libraries', 'ElvUI_Options']
 		})
 		expect(modules.map((addon) => addon.repo).sort()).toEqual([
+			'InnK-Addons/ElvUI_AddOnSkins',
 			'InnK-Addons/ElvUI_DmgAtNameplates',
 			'InnK-Addons/ElvUI_WindTools'
 		])
