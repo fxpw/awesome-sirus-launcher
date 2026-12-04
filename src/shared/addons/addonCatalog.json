@@ -211,6 +211,20 @@
 			"category": "PVE"
 		},
 		{
+			"id": "community:bugsworth",
+			"source": "community",
+			"name": "Bugsworth",
+			"versionUrl": "https://raw.githubusercontent.com/InnK-Addons/Bugsworth-Sirus/main/!Bugsworth/!Bugsworth.toc",
+			"branch": "main",
+			"folders": ["!Bugsworth"],
+			"description": "Перехватывает ошибки Lua, сохраняет их между сессиями и показывает в отдельном окне.",
+			"githubUrl": "https://github.com/InnK-Addons/Bugsworth-Sirus",
+			"repo": "InnK-Addons/Bugsworth-Sirus",
+			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
+			"author": "InnK-Addons",
+			"category": "Разное"
+		},
+		{
 			"id": "community:bufftracker",
 			"source": "community",
 			"name": "BuffTracker",
@@ -408,6 +422,20 @@
 			"githubUrl": "https://github.com/InnK-Addons/ElvUI-for-Sirus/",
 			"repo": "InnK-Addons/ElvUI-for-Sirus",
 			"forumUrl": "https://forum.sirus.org/threads/addon-elvui-for-sirus.185110/",
+			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
+			"author": "InnK-Addons",
+			"category": "Интерфейс"
+		},
+		{
+			"id": "community:elvui_addonskins",
+			"source": "community",
+			"name": "ElvUI_AddOnSkins",
+			"versionUrl": "https://raw.githubusercontent.com/InnK-Addons/ElvUI_AddOnSkins/master/ElvUI_AddOnSkins/ElvUI_AddOnSkins.toc",
+			"branch": "master",
+			"folders": ["ElvUI_AddOnSkins"],
+			"description": "Оформляет окна других аддонов в стиле ElvUI. Требует ElvUI для Sirus с DF-интерфейсом.",
+			"githubUrl": "https://github.com/InnK-Addons/ElvUI_AddOnSkins",
+			"repo": "InnK-Addons/ElvUI_AddOnSkins",
 			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
 			"author": "InnK-Addons",
 			"category": "Интерфейс"
@@ -644,6 +672,22 @@
 			"category": "Интерфейс"
 		},
 		{
+			"id": "community:merfinui",
+			"source": "community",
+			"name": "MerfinUI",
+			"versionUrl": "https://raw.githubusercontent.com/InnK-Addons/MerfinUI/main/MerfinUI/MerfinUI.toc",
+			"branch": "main",
+			"versionFolder": "MerfinUI",
+			"versionFile": "MerfinUI.toc",
+			"folders": ["MerfinUI", "MerfinPlus", "xCT+"],
+			"description": "Готовая сборка интерфейса от Merfin: профили ElvUI и других аддонов, медиафайлы и текст боя xCT+. Требует ElvUI и WeakAuras.",
+			"githubUrl": "https://github.com/InnK-Addons/MerfinUI",
+			"repo": "InnK-Addons/MerfinUI",
+			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
+			"author": "InnK-Addons",
+			"category": "Интерфейс"
+		},
+		{
 			"id": "community:metasirus_rating",
 			"source": "community",
 			"name": "Metasirus_Rating",
@@ -728,6 +772,20 @@
 			"repo": "fxpw/OmniCC",
 			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
 			"author": "Fxpw",
+			"category": "Панели команд"
+		},
+		{
+			"id": "community:opie",
+			"source": "community",
+			"name": "OPie",
+			"versionUrl": "https://raw.githubusercontent.com/InnK-Addons/OPie_Sirus/main/OPie_Sirus/OPie_Sirus.toc",
+			"branch": "main",
+			"folders": ["OPie_Sirus"],
+			"description": "Объединяет умения, предметы и макросы в кольца, которые появляются при зажатой клавише.",
+			"githubUrl": "https://github.com/InnK-Addons/OPie_Sirus",
+			"repo": "InnK-Addons/OPie_Sirus",
+			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
+			"author": "InnK-Addons",
 			"category": "Панели команд"
 		},
 		{
