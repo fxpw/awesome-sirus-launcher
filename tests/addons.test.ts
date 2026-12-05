@@ -115,6 +115,7 @@ describe('addons core', () => {
 		expect(modules.map((addon) => addon.repo).sort()).toEqual([
 			'InnK-Addons/ElvUI_AddOnSkins',
 			'InnK-Addons/ElvUI_DmgAtNameplates',
+			'InnK-Addons/ElvUI_SwingBar',
 			'InnK-Addons/ElvUI_WindTools'
 		])
 	})

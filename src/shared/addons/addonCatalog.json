@@ -455,6 +455,20 @@
 			"category": "Интерфейс"
 		},
 		{
+			"id": "community:elvui_swingbar",
+			"source": "community",
+			"name": "ElvUI_SwingBar",
+			"versionUrl": "https://raw.githubusercontent.com/InnK-Addons/ElvUI_SwingBar/master/ElvUI_SwingBar/ElvUI_SwingBar.toc",
+			"branch": "master",
+			"folders": ["ElvUI_SwingBar"],
+			"description": "Полоса замаха оружия под рамкой игрока. Требует ElvUI для Sirus с DF-интерфейсом.",
+			"githubUrl": "https://github.com/InnK-Addons/ElvUI_SwingBar",
+			"repo": "InnK-Addons/ElvUI_SwingBar",
+			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
+			"author": "InnK-Addons",
+			"category": "Интерфейс"
+		},
+		{
 			"id": "community:elvui_windtools",
 			"source": "community",
 			"name": "ElvUI_WindTools",
