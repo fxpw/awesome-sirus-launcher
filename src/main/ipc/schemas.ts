@@ -1,9 +1,11 @@
 import { z } from 'zod'
+import { launcherThemes } from '@shared/contracts'
 import { isSafeAddonFolderName } from '@core/addons/addonLinks'
 import { parseGitHubProxyUrl } from '@core/github/githubProxy'
 
 export const voidInputSchema = z.undefined()
 export const voidOutputSchema = z.undefined()
+export const launcherThemeSchema = z.enum(launcherThemes)
 
 export const appInfoSchema = z.object({
 	name: z.string(),

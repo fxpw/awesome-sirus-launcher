@@ -4,6 +4,7 @@ import {
 	ArrowDown,
 	ArrowUp,
 	ArrowUpDown,
+	ChevronDown,
 	Download,
 	ExternalLink,
 	FileDown,
@@ -85,6 +86,7 @@ const tableSearch = ref<Record<AddonCatalogSource, string>>({
 	custom: '',
 	local: ''
 })
+const collapsedTables = ref(new Set<AddonCatalogSource>())
 const addonProgress = ref<AddonProgress | null>(null)
 const clientsDialog = ref<{ addonId: string; mode: AddonClientsDialogMode } | null>(null)
 const linkSkips = ref<AddonClientLinkSkip[]>([])
@@ -482,6 +484,10 @@ function createAddonTable(key: AddonCatalogSource, title: string) {
 	return { key, title, total: sourceAddons.length, addons: sortAddons(matches) }
 }
 
+function toggleTable(key: AddonCatalogSource): void {
+	if (!collapsedTables.value.delete(key)) collapsedTables.value.add(key)
+}
+
 function sortAddons(addons: AddonSummary[]): AddonSummary[] {
 	const direction = sortDirection.value === 'asc' ? 1 : -1
 
@@ -538,7 +544,7 @@ function getStatusReason(addon: AddonSummary): string {
 
 function getStatusTone(addon: AddonSummary): 'neutral' | 'ok' | 'warning' {
 	if (addon.error) return 'warning'
-	if (addon.status === 'installed') return 'ok'
+	if (addon.status === 'installed' || addon.status === 'linked') return 'ok'
 	if (addon.status === 'manual-git' || addon.status === 'outdated') return 'warning'
 	return 'neutral'
 }
@@ -806,8 +812,17 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 
 		<section v-for="table in addonTables" :key="table.key" class="addon-table-section">
 			<div class="addon-table-section__heading">
-				<h4 class="addon-table-section__title">{{ table.title }}</h4>
-				<StatusBadge tone="neutral">{{ table.total }}</StatusBadge>
+				<button
+					type="button"
+					class="addon-table-section__toggle"
+					:title="t('addons.table.toggle')"
+					:aria-expanded="!collapsedTables.has(table.key)"
+					@click="toggleTable(table.key)"
+				>
+					<ChevronDown :size="16" class="addon-table-section__chevron" />
+					<h4 class="addon-table-section__title">{{ table.title }}</h4>
+					<StatusBadge tone="neutral">{{ table.total }}</StatusBadge>
+				</button>
 				<label class="addon-table-section__search">
 					<Search :size="15" aria-hidden="true" />
 					<TextField
@@ -817,7 +832,11 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 					/>
 				</label>
 			</div>
-			<div class="addons-table" :class="{ 'addons-table--links': linksEnabled }">
+			<div
+				v-if="!collapsedTables.has(table.key)"
+				class="addons-table"
+				:class="{ 'addons-table--links': linksEnabled }"
+			>
 				<div class="addons-table__head">
 					<div
 						class="addons-table__head-cell addons-table__head-cell--sortable addons-table__cell--name"

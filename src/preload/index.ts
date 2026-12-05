@@ -13,6 +13,7 @@ import type {
 	GitHubTokenInput,
 	LauncherApi,
 	LauncherSettingsPatch,
+	LauncherTheme,
 	MiningConfigInput,
 	SelectAccountInput,
 	UpdateWowClientInput,
@@ -25,7 +26,8 @@ const api: LauncherApi = {
 	app: {
 		getInfo: () => ipcRenderer.invoke(ipcChannels.app.getInfo),
 		checkUpdate: () => ipcRenderer.invoke(ipcChannels.app.checkUpdate),
-		installUpdate: () => ipcRenderer.invoke(ipcChannels.app.installUpdate)
+		installUpdate: () => ipcRenderer.invoke(ipcChannels.app.installUpdate),
+		setTheme: (theme: LauncherTheme) => ipcRenderer.invoke(ipcChannels.app.setTheme, theme)
 	},
 	github: {
 		getTokenStatus: () => ipcRenderer.invoke(ipcChannels.github.getTokenStatus),

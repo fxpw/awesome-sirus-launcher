@@ -10,6 +10,7 @@ export const localeLabels: Record<Locale, string> = {
 export const messages = {
 	ru: {
 		'app.title': 'Awesome Launcher',
+		'app.windowTitle': 'Awesome Sirus Launcher',
 		'app.eyebrow': 'Sirus',
 		'app.versionToken': '{name} {version}',
 		'app.openReleases': 'Открыть релизы лаунчера на GitHub',
@@ -139,6 +140,7 @@ export const messages = {
 		'addons.table.action': 'Действие',
 		'addons.table.sirus': 'Аддоны Sirus',
 		'addons.table.community': 'Аддоны сообщества',
+		'addons.table.toggle': 'Свернуть или развернуть',
 		'addons.table.custom': 'Пользовательские аддоны',
 		'addons.table.empty': 'В этой таблице пока нет аддонов.',
 		'addons.search.placeholder': 'Поиск',
@@ -149,7 +151,7 @@ export const messages = {
 		'addons.sourceLocal': 'Локальные: {total}',
 		'addons.table.local': 'Локальные аддоны',
 		'addons.table.clients': 'Клиенты',
-		'addons.status.linked': 'Ссылка',
+		'addons.status.linked': 'Установлен вручную',
 		'addons.status.local': 'Локальный',
 		'addons.reason.linked':
 			'Папка аддона в клиенте — ссылка на другую папку, лаунчер ее не обновляет и не удаляет.',
@@ -524,10 +526,14 @@ export const messages = {
 			'GPU-майнер для ProgPoW/RandomX и Zano, скачивание из GitHub Releases проекта',
 		'mining.guideWarning':
 			'Не запускай майнер с правами администратора без необходимости и следи за температурой GPU/CPU.',
-		'locale.label': 'Язык'
+		'locale.label': 'Язык',
+		'theme.label': 'Тема оформления',
+		'theme.akatsuki': 'Акацуки',
+		'theme.innk': 'InnK'
 	},
 	en: {
 		'app.title': 'Awesome Launcher',
+		'app.windowTitle': 'Awesome Sirus Launcher',
 		'app.eyebrow': 'Sirus',
 		'app.versionToken': '{name} {version}',
 		'app.openReleases': 'Open launcher releases on GitHub',
@@ -655,6 +661,7 @@ export const messages = {
 		'addons.table.action': 'Action',
 		'addons.table.sirus': 'Sirus addons',
 		'addons.table.community': 'Community addons',
+		'addons.table.toggle': 'Collapse or expand',
 		'addons.table.custom': 'Custom addons',
 		'addons.table.empty': 'No addons in this table yet.',
 		'addons.search.placeholder': 'Search',
@@ -665,7 +672,7 @@ export const messages = {
 		'addons.sourceLocal': 'Local: {total}',
 		'addons.table.local': 'Local addons',
 		'addons.table.clients': 'Clients',
-		'addons.status.linked': 'Link',
+		'addons.status.linked': 'Installed manually',
 		'addons.status.local': 'Local',
 		'addons.reason.linked':
 			'The addon folder in the client links to another folder, the launcher does not update or delete it.',
@@ -1039,7 +1046,10 @@ export const messages = {
 			'GPU miner for ProgPoW/RandomX and Zano, download from the project GitHub Releases',
 		'mining.guideWarning':
 			'Do not run the miner as administrator unless required, and watch GPU/CPU temperatures.',
-		'locale.label': 'Language'
+		'locale.label': 'Language',
+		'theme.label': 'Theme',
+		'theme.akatsuki': 'Akatsuki',
+		'theme.innk': 'InnK'
 	}
 } as const
 

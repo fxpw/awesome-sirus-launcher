@@ -8,7 +8,7 @@
 		"resolveJsonModule": true,
 		"esModuleInterop": true,
 		"skipLibCheck": true,
-		"types": ["node", "vitest/globals"],
+		"types": ["node", "vitest/globals", "electron-vite/node"],
 		"paths": {
 			"@core/*": ["./src/core/*"],
 			"@shared/*": ["./src/shared/*"],

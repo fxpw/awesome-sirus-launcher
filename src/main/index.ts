@@ -13,6 +13,8 @@ import {
 	type WebContents
 } from 'electron'
 import { ipcChannels } from '@shared/contracts'
+import akatsukiIcon from '../../build/icon.ico?asset'
+import innkIcon from '../../build/innk-icon.ico?asset'
 import { updateAccountConfigText } from '@core/accounts/configWtf'
 import { resolveWtfBackupsDir } from '@core/backup/wtfBackup'
 import {
@@ -94,7 +96,8 @@ import {
 	wtfBackupActionInputSchema,
 	wtfBackupListSchema,
 	wowPathInputSchema,
-	wowPathValidationSchema
+	wowPathValidationSchema,
+	launcherThemeSchema
 } from '@main/ipc/schemas'
 import { createElectronSecretStore } from '@main/secrets/electronSecretStore'
 import { createFileSettingsStore } from '@main/settings/fileSettingsStore'
@@ -276,6 +279,8 @@ function createWindow(): void {
 		minHeight: 620,
 		show: false,
 		autoHideMenuBar: true,
+		titleBarStyle: 'hidden',
+		titleBarOverlay: { color: '#00000000', symbolColor: '#f4f2ee', height: 32 },
 		webPreferences: {
 			preload: getPreloadPath(app.getAppPath()),
 			sandbox: false,
@@ -311,6 +316,17 @@ function registerIpcHandlers(): void {
 		name: app.getName(),
 		version: app.getVersion()
 	}))
+
+	registerIpcHandler(
+		ipcChannels.app.setTheme,
+		launcherThemeSchema,
+		voidOutputSchema,
+		(theme, event) => {
+			BrowserWindow.fromWebContents(event.sender)?.setIcon(
+				theme === 'innk' ? innkIcon : akatsukiIcon
+			)
+		}
+	)
 
 	registerIpcHandler(
 		ipcChannels.app.checkUpdate,
