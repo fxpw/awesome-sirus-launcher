@@ -1,10 +1,14 @@
 export const launcherReleasesUrl = 'https://github.com/fxpw/awesome-sirus-launcher/releases'
 
+export const launcherThemes = ['akatsuki', 'innk'] as const
+export type LauncherTheme = (typeof launcherThemes)[number]
+
 export const ipcChannels = {
 	app: {
 		getInfo: 'app:get-info',
 		checkUpdate: 'app:check-update',
-		installUpdate: 'app:install-update'
+		installUpdate: 'app:install-update',
+		setTheme: 'app:set-theme'
 	},
 	github: {
 		getTokenStatus: 'github:get-token-status',
@@ -556,6 +560,7 @@ export interface LauncherApi {
 		getInfo(): Promise<AppInfo>
 		checkUpdate(): Promise<AppUpdateCheck>
 		installUpdate(): Promise<AppUpdateInstallResult>
+		setTheme(theme: LauncherTheme): Promise<void>
 	}
 	github: {
 		getTokenStatus(): Promise<GitHubTokenStatus>

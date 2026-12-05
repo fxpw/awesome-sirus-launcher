@@ -1,16 +1,17 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, ChevronDown, Plus, Trash2 } from '@lucide/vue'
+import { Check, ChevronDown, Palette, Plus, Trash2 } from '@lucide/vue'
 import type {
 	AccountListResult,
 	AccountSummary,
 	GitHubTokenStatus,
 	LauncherSettings
 } from '@shared/contracts'
-import { localeLabels, type Locale } from '@renderer/shared/i18n'
+import { localeLabels, type Locale, type MessageKey } from '@renderer/shared/i18n'
 import { getActiveClient, getPatchTypeLabel } from '@renderer/shared/clients'
 import { isFocusLeaving } from '@renderer/shared/focus'
 import { useLocale } from '@renderer/composables/useLocale'
+import { type Theme, useTheme } from '@renderer/composables/useTheme'
 
 const props = defineProps<{
 	githubTokenStatus: GitHubTokenStatus
@@ -31,7 +32,10 @@ const emit = defineEmits<{
 }>()
 
 const { currentLocale, localeOptions, setLocale, t } = useLocale()
+const { currentTheme, themeOptions, setTheme } = useTheme()
+const themeLabels: Record<Theme, MessageKey> = { akatsuki: 'theme.akatsuki', innk: 'theme.innk' }
 const localeMenuOpen = ref(false)
+const themeMenuOpen = ref(false)
 const accountMenuOpen = ref(false)
 const clientMenuOpen = ref(false)
 
@@ -68,6 +72,15 @@ function closeLocaleMenu(event: FocusEvent): void {
 function selectLocale(locale: Locale): void {
 	setLocale(locale)
 	localeMenuOpen.value = false
+}
+
+function closeThemeMenu(event: FocusEvent): void {
+	if (isFocusLeaving(event)) themeMenuOpen.value = false
+}
+
+function selectTheme(theme: Theme): void {
+	setTheme(theme)
+	themeMenuOpen.value = false
 }
 
 function selectAccount(accountId: string): void {
@@ -164,6 +177,33 @@ function openAccountModal(): void {
 					>
 						<span>{{ localeLabels[locale] }}</span>
 						<Check v-if="locale === currentLocale" :size="16" />
+					</button>
+				</div>
+			</div>
+			<div class="locale-select" @focusout="closeThemeMenu">
+				<button
+					class="locale-select__button"
+					type="button"
+					:title="t('theme.label')"
+					:aria-label="t('theme.label')"
+					:aria-expanded="themeMenuOpen"
+					@click="themeMenuOpen = !themeMenuOpen"
+				>
+					<Palette :size="16" />
+					<span>{{ t(themeLabels[currentTheme]) }}</span>
+					<ChevronDown :size="16" />
+				</button>
+				<div v-if="themeMenuOpen" class="locale-select__menu">
+					<button
+						v-for="theme in themeOptions"
+						:key="theme"
+						class="locale-select__option"
+						:class="{ 'locale-select__option--active': theme === currentTheme }"
+						type="button"
+						@click="selectTheme(theme)"
+					>
+						<span>{{ t(themeLabels[theme]) }}</span>
+						<Check v-if="theme === currentTheme" :size="16" />
 					</button>
 				</div>
 			</div>

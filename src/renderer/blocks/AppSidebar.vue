@@ -39,8 +39,26 @@ const navItems = [
 <template>
 	<aside class="sidebar">
 		<div class="sidebar__brand">
-			<p class="eyebrow">{{ t('app.eyebrow') }}</p>
-			<h1>{{ t('app.title') }}</h1>
+			<span class="sidebar__logo">
+				<svg viewBox="0 0 60 70" width="24" height="28" aria-hidden="true">
+					<rect x="5" y="21.5" width="50" height="5" fill="#b46bff" />
+					<rect x="5" y="43.5" width="50" height="5" fill="#b46bff" />
+					<rect
+						x="5"
+						y="3"
+						width="50"
+						height="64"
+						rx="18"
+						fill="none"
+						stroke="#fff"
+						stroke-width="4"
+					/>
+				</svg>
+			</span>
+			<div>
+				<p class="eyebrow">{{ t('app.eyebrow') }}</p>
+				<h1>{{ t('app.title') }}</h1>
+			</div>
 		</div>
 		<nav>
 			<button
