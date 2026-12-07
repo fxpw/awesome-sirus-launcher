@@ -10,7 +10,7 @@ export function createPortableUpdateScript(input: PortableUpdateScriptInput): st
 	const downloadedPath = toPowerShellLiteral(input.downloadedPath)
 	const executablePath = toPowerShellLiteral(input.executablePath)
 
-	return [
+	const script = [
 		"$ErrorActionPreference = 'Stop'",
 		`$launcherPid = ${input.currentPid}`,
 		`$downloadedPath = ${downloadedPath}`,
@@ -46,6 +46,8 @@ export function createPortableUpdateScript(input: PortableUpdateScriptInput): st
 		'}',
 		'throw "Portable update restart failed: $lastErrorMessage"'
 	].join('\r\n')
+
+	return `﻿${script}`
 }
 
 export function getPortableUpdateDownloadPath(assetName: string, executablePath: string): string {

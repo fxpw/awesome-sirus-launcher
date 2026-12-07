@@ -30,6 +30,17 @@ describe('portable update script', () => {
 		expect(script).toContain('throw "Portable update restart failed: $lastErrorMessage"')
 	})
 
+	it('starts with a BOM so Windows PowerShell 5.1 reads non-ASCII paths as UTF-8', () => {
+		const script = createPortableUpdateScript({
+			currentPid: 1,
+			downloadedPath: 'C:\\Users\\Иван\\Загрузки\\Launcher.exe.download',
+			executablePath: 'C:\\Users\\Иван\\Загрузки\\Launcher.exe'
+		})
+
+		expect(script.startsWith('\uFEFF')).toBe(true)
+		expect(script).toContain("'C:\\Users\\Иван\\Загрузки\\Launcher.exe'")
+	})
+
 	it('downloads portable updates to a sidecar .download file', () => {
 		const path = getPortableUpdateDownloadPath(
 			'Awesome-Sirus-Launcher-Portable-1.2.0.exe',
