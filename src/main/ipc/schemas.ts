@@ -364,7 +364,8 @@ export const addonCatalogEntrySchema = z.object({
 	bugReportUrl: z.string().optional(),
 	author: z.string().optional(),
 	category: z.string().optional(),
-	localPath: z.string().optional()
+	localPath: z.string().optional(),
+	requires: z.array(z.string()).optional()
 })
 
 const addonSummarySchema = addonCatalogEntrySchema.extend({

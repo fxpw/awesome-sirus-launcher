@@ -73,6 +73,7 @@ type AddonProgressHandler = (progress: AddonProgress) => void
 interface AddonOperation {
 	settings: LauncherSettings
 	entries: AddonCatalogEntry[]
+	ready: Set<string>
 	getToken(): Promise<string | undefined>
 }
 
@@ -111,7 +112,12 @@ export function createAddonService(
 			...(await readCustomAddons())
 		]
 		let token: Promise<string | undefined> | undefined
-		return { settings, entries, getToken: () => (token ??= secretStore.get('github-token')) }
+		return {
+			settings,
+			entries,
+			ready: new Set(),
+			getToken: () => (token ??= secretStore.get('github-token'))
+		}
 	}
 
 	async function list(
@@ -179,7 +185,8 @@ export function createAddonService(
 	async function install(
 		input: AddonInstallInput,
 		onProgress?: AddonProgressHandler,
-		operation?: AddonOperation
+		operation?: AddonOperation,
+		chain: string[] = []
 	): Promise<AddonInstallResult> {
 		if (isLocalAddonId(input.addonId)) {
 			throw new Error('Локальный аддон не устанавливается из каталога')
@@ -203,10 +210,26 @@ export function createAddonService(
 			throw new Error('Аддон подключён через junction и пропущен автообновлением')
 		}
 
+		const progressState = createAddonProgressState('install', 1, 0)
+		await ensureRequirements(
+			entry,
+			current,
+			current.settings.clients.filter(
+				(client) =>
+					linkClients.includes(client) ||
+					existing.clientLinks.some(
+						({ clientId, state }) =>
+							clientId === client.id && (state === 'linked' || state === 'partial')
+					)
+			),
+			[...chain, entry.id],
+			onProgress,
+			progressState
+		)
+
 		const tempRoot = await mkdtemp(join(tmpdir(), 'sirus-addon-'))
 		const archivePath = join(tempRoot, `${entry.name}.zip`)
 		const unpackPath = join(tempRoot, 'unpacked')
-		const progressState = createAddonProgressState('install', 1, 0)
 
 		try {
 			const token = await current.getToken()
@@ -257,6 +280,7 @@ export function createAddonService(
 				await readAddonView(current.settings),
 				true
 			)
+			current.ready.add(entry.id)
 			reportAddonProgress(onProgress, progressState, entry, 'completed', 1)
 			return {
 				installedAt: new Date().toISOString(),
@@ -267,6 +291,55 @@ export function createAddonService(
 			}
 		} finally {
 			await rm(tempRoot, { recursive: true, force: true })
+		}
+	}
+
+	async function ensureRequirements(
+		entry: AddonCatalogEntry,
+		operation: AddonOperation,
+		clients: WowClient[],
+		chain: string[],
+		onProgress: AddonProgressHandler | undefined,
+		progressState: ReturnType<typeof createAddonProgressState>
+	): Promise<void> {
+		for (const requiredId of entry.requires ?? []) {
+			const required = operation.entries.find((addon) => addon.id === requiredId)
+			if (!required || chain.includes(required.id)) continue
+
+			if (!operation.ready.has(required.id)) {
+				const { status } = await summarizeAddon(
+					required,
+					operation,
+					await readAddonView(operation.settings),
+					true
+				)
+				if (status === 'not-installed' || status === 'outdated') {
+					reportAddonProgress(onProgress, progressState, required, 'preparing')
+					try {
+						await install(
+							{ addonId: required.id, clientIds: [] },
+							undefined,
+							operation,
+							chain
+						)
+					} catch (error) {
+						throw new Error(
+							`Не удалось установить ${required.name}, нужный для ${entry.name}: ${
+								error instanceof Error ? error.message : String(error)
+							}`,
+							{ cause: error }
+						)
+					}
+				}
+				operation.ready.add(required.id)
+			}
+
+			const links = getStoreLinkTargets(required, getStorePath(operation.settings)).filter(
+				({ target }) => existsSync(target)
+			)
+			for (const client of clients) {
+				await linkClient(await readClientAddons(client), links, false)
+			}
 		}
 	}
 
@@ -336,6 +409,10 @@ export function createAddonService(
 			: getStoreLinkTargets(entry, view.storePath)
 		const links = targets.filter(({ target }) => existsSync(target))
 		if (links.length === 0) throw new Error('Сначала установите аддон')
+		const requiredLinks = operation.entries
+			.filter((addon) => entry.requires?.includes(addon.id))
+			.flatMap((addon) => getStoreLinkTargets(addon, view.storePath))
+			.filter(({ target }) => existsSync(target))
 
 		const linkedClientIds: string[] = []
 		const unlinkedClientIds: string[] = []
@@ -345,8 +422,10 @@ export function createAddonService(
 			const clientId = clientAddons.client.id
 			if (desiredIds.has(clientId)) {
 				const problems = await linkClient(clientAddons, links, input.replace === true)
-				if (problems.length === 0) linkedClientIds.push(clientId)
-				else skipped.push({ clientId, reason: problems.join('; ') })
+				if (problems.length === 0) {
+					linkedClientIds.push(clientId)
+					await linkClient(clientAddons, requiredLinks, false)
+				} else skipped.push({ clientId, reason: problems.join('; ') })
 				continue
 			}
 
@@ -422,10 +501,17 @@ export function createAddonService(
 	async function updateAll(onProgress?: AddonProgressHandler): Promise<AddonsUpdateAllResult> {
 		const operation = await startOperation()
 		const checked = await list(true, true, operation)
-		const candidates = checked.addons.filter(
-			(addon) =>
-				!addon.error && (addon.status === 'outdated' || addon.status === 'not-installed')
-		)
+		const requiredIds = new Set(checked.addons.flatMap((addon) => addon.requires ?? []))
+		const candidates = checked.addons
+			.filter(
+				(addon) =>
+					!addon.error &&
+					(addon.status === 'outdated' || addon.status === 'not-installed')
+			)
+			.sort(
+				(left, right) =>
+					Number(requiredIds.has(right.id)) - Number(requiredIds.has(left.id))
+			)
 		const installed: AddonInstallResult[] = []
 		const skipped = checked.addons.filter(
 			(addon) =>

@@ -590,6 +590,12 @@ function hasAddonGithubUrl(addon: AddonSummary): boolean {
 	return Boolean(getAddonGithubUrl(addon))
 }
 
+function getRequiredNames(addon: AddonSummary): string {
+	return (addon.requires ?? [])
+		.map((id) => addons.value.find((item) => item.id === id)?.name ?? id)
+		.join(', ')
+}
+
 function getInstallActionLabel(addon: AddonSummary): string {
 	if (updatingAddonId.value === addon.id) return t('addons.installing')
 	if (addon.status === 'installed') return t('addons.reinstall')
@@ -895,7 +901,16 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 					@contextmenu="handleRowContextMenu(addon.id, $event)"
 				>
 					<div class="path-text addons-table__cell--name">
-						<strong>{{ addon.name }}</strong>
+						<div class="addon-name-line">
+							<strong>{{ addon.name }}</strong>
+							<StatusBadge
+								v-if="addon.requires?.length"
+								class="addon-requires"
+								tone="neutral"
+							>
+								{{ t('addons.requires', { names: getRequiredNames(addon) }) }}
+							</StatusBadge>
+						</div>
 						<span>{{
 							addon.source === 'local'
 								? addon.localPath

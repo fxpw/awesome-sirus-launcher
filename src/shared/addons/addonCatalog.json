@@ -29,7 +29,8 @@
 			"forumUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
 			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
 			"author": "accidev",
-			"category": "Интерфейс"
+			"category": "Интерфейс",
+			"requires": ["community:innk-libs"]
 		},
 		{
 			"id": "community:aeonoplates",
@@ -359,7 +360,8 @@
 			"author": "InnK-Addons",
 			"category": "Бой",
 			"versionFolder": "Details",
-			"versionFile": "Details.toc"
+			"versionFile": "Details.toc",
+			"requires": ["community:innk-libs"]
 		},
 		{
 			"id": "community:dominos",
@@ -424,7 +426,8 @@
 			"forumUrl": "https://forum.sirus.org/threads/addon-elvui-for-sirus.185110/",
 			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
 			"author": "InnK-Addons",
-			"category": "Интерфейс"
+			"category": "Интерфейс",
+			"requires": ["community:innk-libs"]
 		},
 		{
 			"id": "community:elvui_addonskins",
@@ -586,6 +589,20 @@
 			"category": "Задания и прокачка"
 		},
 		{
+			"id": "community:innk-libs",
+			"source": "community",
+			"name": "InnK Libs",
+			"versionUrl": "https://raw.githubusercontent.com/InnK-Addons/InnK-Libs/main/!InnK-Libs/!InnK-Libs.toc",
+			"branch": "main",
+			"folders": ["!InnK-Libs"],
+			"description": "Общие библиотеки для аддонов InnK-Addons. Ставится сам вместе с аддоном, которому нужен.",
+			"githubUrl": "https://github.com/InnK-Addons/InnK-Libs",
+			"repo": "InnK-Addons/InnK-Libs",
+			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
+			"author": "InnK-Addons",
+			"category": "Библиотеки"
+		},
+		{
 			"id": "community:inspectequip",
 			"source": "community",
 			"name": "InspectEquip",
@@ -699,7 +716,8 @@
 			"repo": "InnK-Addons/MerfinUI",
 			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
 			"author": "InnK-Addons",
-			"category": "Интерфейс"
+			"category": "Интерфейс",
+			"requires": ["community:innk-libs"]
 		},
 		{
 			"id": "community:metasirus_rating",
@@ -1063,7 +1081,8 @@
 			"forumUrl": "https://forum.sirus.org/threads/weakauras2.218582/",
 			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
 			"author": "InnK-Addons",
-			"category": "Ауры, бафы и дебафы"
+			"category": "Ауры, бафы и дебафы",
+			"requires": ["community:innk-libs"]
 		},
 		{
 			"id": "community:wim",
@@ -1078,7 +1097,8 @@
 			"forumUrl": "https://forum.sirus.org/threads/addon-wim-fixed.194686/",
 			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
 			"author": "InnK-Addons",
-			"category": "Чат и общение"
+			"category": "Чат и общение",
+			"requires": ["community:innk-libs"]
 		},
 		{
 			"id": "sirus:att",
