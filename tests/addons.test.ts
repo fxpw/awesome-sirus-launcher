@@ -1087,6 +1087,176 @@ describe('addon junctions', () => {
 	})
 })
 
+describe('addon requirements', () => {
+	const libsId = 'community:innk-libs'
+	const adiBagsId = 'community:adibags'
+
+	function createRequirementsService(
+		root: string,
+		settings: Partial<LauncherSettings>,
+		remote: { libs: string; adiBags: string },
+		downloads: string[],
+		failLibs = false
+	) {
+		return createAddonService(
+			() => root,
+			createMemorySettingsStore(settings),
+			createMemorySecretStore(),
+			async (url) => {
+				downloads.push(url.includes('/InnK-Libs/') ? 'libs' : 'adibags')
+				if (failLibs && url.includes('/InnK-Libs/')) throw new Error('GitHub недоступен')
+			},
+			async (archivePath, targetDir) =>
+				archivePath.endsWith('InnK Libs.zip')
+					? createAddonDir(
+							join(targetDir, 'InnK-Libs-main', '!InnK-Libs'),
+							'!InnK-Libs',
+							remote.libs
+						)
+					: createAddonDir(
+							join(targetDir, 'AdiBags-for-Sirus-main', 'AdiBags'),
+							'AdiBags',
+							remote.adiBags
+						),
+			async (url) =>
+				`## Version: ${url.includes('/InnK-Libs/') ? remote.libs : remote.adiBags}\n`
+		)
+	}
+
+	it('keeps every catalog requirement resolvable', () => {
+		const addons = (addonCatalog as { addons: AddonCatalogEntry[] }).addons
+		const ids = new Set(addons.map((addon) => addon.id))
+		const dependents = addons.filter((addon) => addon.requires?.length)
+
+		expect(addons.find((addon) => addon.id === libsId)).toMatchObject({
+			repo: 'InnK-Addons/InnK-Libs',
+			folders: ['!InnK-Libs']
+		})
+		expect(dependents.map((addon) => addon.name)).toContain('ElvUI')
+		for (const addon of dependents) {
+			expect(addon.requires?.every((id) => ids.has(id) && id !== addon.id)).toBe(true)
+		}
+		expect(addons.find((addon) => addon.id === libsId)?.requires).toBeUndefined()
+	})
+
+	it('installs a missing or outdated required addon before the addon itself', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-requires-'))
+		const main = await createWowClient(root, 'main')
+		const remote = { libs: '1.0.0', adiBags: '1.0.0' }
+		const downloads: string[] = []
+		const progress: string[] = []
+		const service = createRequirementsService(root, { wowPath: main.path }, remote, downloads)
+
+		const result = await service.install({ addonId: adiBagsId }, (entry) => {
+			progress.push(`${entry.addonName}:${entry.phase}`)
+		})
+		await service.install({ addonId: adiBagsId })
+		remote.libs = '1.1.0'
+		await service.install({ addonId: adiBagsId })
+
+		expect(result.addon.status).toBe('installed')
+		expect(progress.slice(0, 2)).toEqual(['InnK Libs:preparing', 'AdiBags:preparing'])
+		expect(downloads).toEqual(['libs', 'adibags', 'adibags', 'libs', 'adibags'])
+		await expect(readToc(join(main.addonsPath, '!InnK-Libs'), '!InnK-Libs')).resolves.toContain(
+			'1.1.0'
+		)
+	})
+
+	it('does not install the addon when its required addon cannot be downloaded', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-requires-failure-'))
+		const main = await createWowClient(root, 'main')
+		const service = createRequirementsService(
+			root,
+			{ wowPath: main.path },
+			{ libs: '1.0.0', adiBags: '1.0.0' },
+			[],
+			true
+		)
+
+		await expect(service.install({ addonId: adiBagsId })).rejects.toThrow(
+			'Не удалось установить InnK Libs, нужный для AdiBags: GitHub недоступен'
+		)
+		expect(existsSync(join(main.addonsPath, 'AdiBags'))).toBe(false)
+	})
+
+	it('leaves a required addon installed from git untouched', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-requires-git-'))
+		const main = await createWowClient(root, 'main')
+		const downloads: string[] = []
+		await createAddonDir(join(main.addonsPath, '!InnK-Libs'), '!InnK-Libs', 'local')
+		await mkdir(join(main.addonsPath, '!InnK-Libs', '.git'))
+		const service = createRequirementsService(
+			root,
+			{ wowPath: main.path },
+			{ libs: '1.0.0', adiBags: '1.0.0' },
+			downloads
+		)
+
+		await service.install({ addonId: adiBagsId })
+
+		expect(downloads).toEqual(['adibags'])
+		await expect(readToc(join(main.addonsPath, '!InnK-Libs'), '!InnK-Libs')).resolves.toContain(
+			'local'
+		)
+	})
+
+	it('updates a required addon first and only once in update-all', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-requires-update-'))
+		const main = await createWowClient(root, 'main')
+		const downloads: string[] = []
+		await createAddonDir(join(main.addonsPath, 'AdiBags'), 'AdiBags', '1.0.0')
+		await createAddonDir(join(main.addonsPath, '!InnK-Libs'), '!InnK-Libs', '1.0.0')
+		const service = createRequirementsService(
+			root,
+			{ wowPath: main.path },
+			{ libs: '2.0.0', adiBags: '2.0.0' },
+			downloads
+		)
+
+		const result = await service.updateAll()
+
+		expect(result.total).toBe(2)
+		expect(downloads).toEqual(['libs', 'adibags'])
+	})
+
+	it('links a required addon into every client that gets the addon', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addons-requires-store-'))
+		const main = await createWowClient(root, 'main')
+		const test = await createWowClient(root, 'test')
+		const remote = { libs: '1.0.0', adiBags: '1.0.0' }
+		const service = createRequirementsService(
+			root,
+			createJunctionSettings(root, [main, test]),
+			remote,
+			[]
+		)
+		const isLinked = async (client: TestWowClient, folder: string) =>
+			existsSync(join(client.addonsPath, folder)) &&
+			(await lstat(join(client.addonsPath, folder))).isSymbolicLink()
+
+		await service.install({ addonId: adiBagsId, clientIds: ['main'] })
+
+		expect(existsSync(join(root, 'store', '!InnK-Libs', '!InnK-Libs.toc'))).toBe(true)
+		expect(await isLinked(main, '!InnK-Libs')).toBe(true)
+		expect(await isLinked(test, '!InnK-Libs')).toBe(false)
+
+		await service.setClients({ addonId: adiBagsId, clientIds: ['main', 'test'] })
+
+		expect(await isLinked(test, 'AdiBags')).toBe(true)
+		expect(await isLinked(test, '!InnK-Libs')).toBe(true)
+
+		await rm(join(root, 'store', '!InnK-Libs'), { recursive: true, force: true })
+		await rm(join(main.addonsPath, '!InnK-Libs'), { recursive: true, force: true })
+		await rm(join(test.addonsPath, '!InnK-Libs'), { recursive: true, force: true })
+		remote.adiBags = '2.0.0'
+		const updated = await service.updateAll()
+
+		expect(updated.total).toBe(1)
+		expect(await isLinked(main, '!InnK-Libs')).toBe(true)
+		expect(await isLinked(test, '!InnK-Libs')).toBe(true)
+	})
+})
+
 interface TestWowClient {
 	id: string
 	path: string

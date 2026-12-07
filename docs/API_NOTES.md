@@ -90,7 +90,7 @@ export interface FpsPatchStatus {
 
 ## GitHub аддоны
 
-Каталог хранится в `src/shared/addons/addonCatalog.json`. По умолчанию лаунчер скачивает ZIP исходников ветки GitHub. Поле `archiveUrl` позволяет указать ZIP из GitHub Releases того же репозитория. Подстановка `{version}` использует версию из файла `.toc` по адресу `versionUrl`.
+Каталог хранится в `src/shared/addons/addonCatalog.json`. По умолчанию лаунчер скачивает ZIP исходников ветки GitHub. Поле `archiveUrl` позволяет указать ZIP из GitHub Releases того же репозитория. Подстановка `{version}` использует версию из файла `.toc` по адресу `versionUrl`. Поле `requires` перечисляет `id` записей каталога, которые ставятся и обновляются перед этим аддоном.
 
 ```ts
 type AddonDownloadFields = Pick<AddonCatalogEntry, 'repo' | 'branch' | 'versionUrl' | 'archiveUrl'>

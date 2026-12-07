@@ -2116,6 +2116,20 @@ select.field option {
 	font-size: 12px;
 }
 
+.addon-name-line {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+
+.addons-table__row .path-text .addon-requires {
+	flex: 0 0 auto;
+	min-height: 18px;
+	padding: 0 8px;
+	font-size: 11px;
+}
+
 .addons-table__version {
 	color: var(--text-muted);
 	overflow-wrap: anywhere;

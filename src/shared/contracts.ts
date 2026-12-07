@@ -414,6 +414,7 @@ export interface AddonCatalogEntry {
 	author?: string
 	category?: string
 	localPath?: string
+	requires?: string[]
 }
 
 export type AddonClientLinkState =
