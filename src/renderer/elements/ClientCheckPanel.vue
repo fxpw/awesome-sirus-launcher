@@ -199,24 +199,6 @@ function closeSourceMenu(event: FocusEvent): void {
 			</div>
 		</div>
 
-		<div v-if="!updating" class="client-check-summary">
-			<div class="client-check-summary__status">
-				<StatusBadge :tone="summaryTone">
-					{{
-						t('clientCheck.checkedCount', { checked: checkedCount, total: totalCount })
-					}}
-				</StatusBadge>
-				<StatusBadge :tone="summaryTone">
-					{{ t('clientCheck.problemCount', { total: problemCount }) }}
-				</StatusBadge>
-			</div>
-			<div class="client-check-summary__meta">
-				<strong v-if="targetLabel">{{ targetLabel }}</strong>
-				<span>{{ t('clientCheck.manifestLoaded', { total: totalCount }) }}</span>
-				<span class="path-text">{{ manifest?.sourceUrl ?? selectedSourceUrl }}</span>
-			</div>
-		</div>
-
 		<span v-if="updating && targetLabel" class="tile-label">{{ targetLabel }}</span>
 		<ClientUpdatePanel
 			v-if="update"
@@ -238,6 +220,24 @@ function closeSourceMenu(event: FocusEvent): void {
 			<div class="operation-progress__stats">
 				<span>{{ progress.percent }}%</span>
 				<span>{{ progress.current }} / {{ progress.total }}</span>
+			</div>
+		</div>
+
+		<div v-if="!updating" class="client-check-summary">
+			<div class="client-check-summary__status">
+				<StatusBadge :tone="summaryTone">
+					{{
+						t('clientCheck.checkedCount', { checked: checkedCount, total: totalCount })
+					}}
+				</StatusBadge>
+				<StatusBadge :tone="summaryTone">
+					{{ t('clientCheck.problemCount', { total: problemCount }) }}
+				</StatusBadge>
+			</div>
+			<div class="client-check-summary__meta">
+				<strong v-if="targetLabel">{{ targetLabel }}</strong>
+				<span>{{ t('clientCheck.manifestLoaded', { total: totalCount }) }}</span>
+				<span class="path-text">{{ manifest?.sourceUrl ?? selectedSourceUrl }}</span>
 			</div>
 		</div>
 
