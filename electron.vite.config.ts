@@ -4,6 +4,11 @@ import vue from '@vitejs/plugin-vue'
 
 export default defineConfig({
 	main: {
+		define: {
+			'process.env.ASL_SIRUS_PUBLIC_CLIENT_ID': JSON.stringify(
+				process.env.ASL_SIRUS_PUBLIC_CLIENT_ID?.trim() ?? ''
+			)
+		},
 		resolve: {
 			alias: {
 				'@core': resolve('src/core'),

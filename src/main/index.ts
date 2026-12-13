@@ -24,6 +24,8 @@ import {
 	selectWowClient,
 	updateWowClient
 } from '@core/settings/launcherSettings'
+import { createSirusApi } from '@main/accounts/sirusApi'
+import { launchPlanSchema, favoriteSchema } from '@main/accounts/accountModel'
 import { createAccountService } from '@main/accounts/accountService'
 import { createAddonService } from '@main/addons/addonService'
 import { unzipToDirectory } from '@main/archive/unzipToDirectory'
@@ -47,6 +49,9 @@ import { createAppUpdateService } from '@main/updater/appUpdateService'
 import { isAllowedExternalUrl } from '@main/externalUrl'
 import { getPreloadPath } from '@main/windowPaths'
 import {
+	signInInputSchema,
+	signInResultSchema,
+	gameLaunchInputSchema,
 	accountConfigInputSchema,
 	accountConfigPreviewSchema,
 	accountListResultSchema,
@@ -111,7 +116,12 @@ const settingsStore = createFileSettingsStore(() => app.getPath('userData'))
 const githubNetworkService = createGitHubNetworkService(settingsStore, () =>
 	session.fromPartition('github-network', { cache: false })
 )
-const accountService = createAccountService(() => app.getPath('userData'), secretStore)
+const clientId = process.env.ASL_SIRUS_CLIENT_ID?.trim() || process.env.ASL_SIRUS_PUBLIC_CLIENT_ID
+const sirusApi = clientId
+	? createSirusApi({ id: clientId, secret: process.env.ASL_SIRUS_CLIENT_SECRET })
+	: undefined
+delete process.env.ASL_SIRUS_CLIENT_SECRET
+const accountService = createAccountService(() => app.getPath('userData'), secretStore, sirusApi)
 const wtfBackupService = createWtfBackupService(settingsStore)
 const fpsPatchService = createFpsPatchService(
 	() => app.getPath('userData'),
@@ -165,16 +175,22 @@ const clientRegistrationService = createClientRegistrationService(
 const secureConnectionService = createSecureConnectionService(sirusLauncherVersionService)
 const gameLaunchService = createGameLaunchService(
 	settingsStore,
-	async (executablePath, cwd) => {
-		const child = spawn(executablePath, [], {
+	async (executablePath, cwd, args) => {
+		const child = spawn(executablePath, args, {
 			cwd,
 			detached: true,
 			stdio: 'ignore',
 			windowsHide: false
 		})
-		child.unref()
+		await new Promise<void>((resolve, reject) => {
+			child.once('error', () => reject(new Error('Не удалось запустить игру.')))
+			child.once('spawn', () => {
+				child.unref()
+				resolve()
+			})
+		})
 	},
-	async (wowPath) => {
+	async (wowPath, clientId, manual) => {
 		try {
 			await clientRegistrationService.ensureRegistered()
 		} catch (error) {
@@ -191,7 +207,7 @@ const gameLaunchService = createGameLaunchService(
 			)
 		}
 
-		await accountService.applySelectedToWowConfig(wowPath)
+		return accountService.prepare(wowPath, clientId, manual)
 	}
 )
 const appUpdateService = createAppUpdateService(
@@ -408,6 +424,31 @@ function registerIpcHandlers(): void {
 		voidInputSchema,
 		githubConnectionCheckSchema,
 		async () => githubNetworkService.testConnection()
+	)
+
+	registerIpcHandler(
+		ipcChannels.accounts.signIn,
+		signInInputSchema,
+		signInResultSchema,
+		(input) => accountService.signIn(input)
+	)
+	registerIpcHandler(
+		ipcChannels.accounts.favorite,
+		favoriteSchema,
+		accountListResultSchema,
+		(input) => accountService.favorite(input)
+	)
+	registerIpcHandler(
+		ipcChannels.accounts.refresh,
+		selectAccountInputSchema,
+		accountListResultSchema,
+		(input) => accountService.refresh(input)
+	)
+	registerIpcHandler(
+		ipcChannels.accounts.plan,
+		launchPlanSchema,
+		accountListResultSchema,
+		(input) => accountService.plan(input)
 	)
 
 	registerIpcHandler(
@@ -847,9 +888,9 @@ function registerIpcHandlers(): void {
 
 	registerIpcHandler(
 		ipcChannels.wow.launchGame,
-		voidInputSchema,
+		gameLaunchInputSchema,
 		gameLaunchResultSchema,
-		async () => gameLaunchService.launch()
+		async (input) => gameLaunchService.launch(input)
 	)
 }
 

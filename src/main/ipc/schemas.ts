@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { profileSchema, launchPlanSchema } from '@main/accounts/accountModel'
 import { launcherThemes } from '@shared/contracts'
 import { isSafeAddonFolderName } from '@core/addons/addonLinks'
 import { parseGitHubProxyUrl } from '@core/github/githubProxy'
@@ -161,18 +162,36 @@ export const accountConfigPreviewSchema = z.object({
 	touchedKeys: z.array(z.string())
 })
 
-const accountSummarySchema = z.object({
-	id: z.string(),
-	login: z.string()
-})
-
 export const accountListResultSchema = z.object({
-	accounts: z.array(accountSummarySchema),
-	selectedAccountId: z.string().optional()
+	accounts: z.array(profileSchema),
+	selectedAccountId: z.string().optional(),
+	plans: z.array(launchPlanSchema).optional(),
+	sirusAvailable: z.boolean().optional()
 })
+export const signInResultSchema = z.union([
+	z.object({ kind: z.enum(['code', 'invalidCode']) }),
+	z.object({ kind: z.literal('signedIn'), list: accountListResultSchema })
+])
+export const signInInputSchema = z
+	.object({
+		login: z.string().trim().min(1).max(255),
+		password: z.string().min(1).max(512),
+		code: z
+			.string()
+			.trim()
+			.regex(/^\d{6}$/)
+			.optional(),
+		accountId: z.string().min(1).optional()
+	})
+	.strict()
+export const gameLaunchInputSchema = z
+	.object({ manual: z.boolean(), clientId: z.string().min(1) })
+	.strict()
+	.optional()
 
 export const addAccountInputSchema = z
 	.object({
+		clientId: z.string().min(1).max(128).optional(),
 		login: z.string().trim().min(1, 'Логин аккаунта пустой'),
 		password: z.string().min(1, 'Пароль аккаунта пустой')
 	})

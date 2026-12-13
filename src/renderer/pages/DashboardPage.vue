@@ -2,7 +2,6 @@
 import { computed, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import type {
 	AccountListResult,
-	AccountSummary,
 	AddonsListResult,
 	AppInfo,
 	AppUpdateCheck,
@@ -21,6 +20,7 @@ import type {
 	WowPathValidation,
 	WtfBackupSummary
 } from '@shared/contracts'
+import { targetsForClient, targetLabel } from '@shared/launchPlan'
 import { clientPatchSourceUrls } from '@shared/contracts'
 import AccountModal from '@renderer/elements/AccountModal.vue'
 import AddonLinksSettingsForm from '@renderer/elements/AddonLinksSettingsForm.vue'
@@ -121,9 +121,6 @@ const notice = ref('')
 const tokenModalError = ref('')
 const tokenModalOpen = ref(false)
 const accountModalOpen = ref(false)
-const accountLogin = ref('')
-const accountPassword = ref('')
-const accountModalError = ref('')
 const activeSection = ref<LauncherSection>('dashboard')
 let miningPollTimer: number | undefined
 let removeClientCheckProgressListener: (() => void) | undefined
@@ -199,6 +196,19 @@ const shouldShowClientPathModal = computed(
 	() => settings.value !== null && settings.value.clients.length === 0
 )
 const activeClient = computed(() => getActiveClient(settings.value))
+const playTargets = computed(() => targetsForClient(accounts.value, activeClient.value?.id ?? ''))
+const accountLabel = computed(
+	() =>
+		playTargets.value.map((target) => targetLabel(accounts.value, target)).join(' + ') ||
+		t('roster.title')
+)
+const playLabel = computed(() =>
+	playTargets.value.length > 1
+		? t('roster.two')
+		: playTargets.value[0]?.characterId
+			? t('roster.as', { name: accountLabel.value })
+			: t('game.launch')
+)
 const addonListKey = computed(() => createAddonListKey(settings.value))
 const clientBusy = computed(
 	() =>
@@ -234,7 +244,12 @@ onMounted(async () => {
 			launcherApi.github
 				.getTokenStatus()
 				.then((status) => (githubTokenStatus.value = status)),
-			launcherApi.accounts.list().then((list) => (accounts.value = list)),
+			launcherApi.accounts.list().then(
+				(list) => (accounts.value = list),
+				(err: unknown) => {
+					error.value = getUserErrorMessage(err, t('app.initError'))
+				}
+			),
 			launcherApi.mining.getState().then((state) => (miningState.value = state)),
 			reloadBackups(),
 			launcherApi.settings.get().then((value) => {
@@ -521,40 +536,6 @@ async function testGitHubConnection(patch: LauncherSettingsPatch): Promise<void>
 	}
 }
 
-async function addAccount(): Promise<void> {
-	error.value = ''
-	notice.value = ''
-	accountModalError.value = ''
-	try {
-		accounts.value = await launcherApi.accounts.add({
-			login: accountLogin.value,
-			password: accountPassword.value
-		})
-		accountLogin.value = ''
-		accountPassword.value = ''
-		accountModalOpen.value = false
-		notice.value = t('account.saved')
-	} catch (err) {
-		accountModalError.value = getUserErrorMessage(err, t('account.saveError'))
-	}
-}
-
-function selectAccount(accountId: string): Promise<void> {
-	return runAction('account.selectError', async () => {
-		accounts.value = await launcherApi.accounts.select({ accountId })
-		notice.value = t('account.selected')
-	})
-}
-
-async function deleteAccount(account: AccountSummary): Promise<void> {
-	if (!confirm(t('account.deleteConfirm', { login: account.login }))) return
-
-	await runAction('account.deleteError', async () => {
-		accounts.value = await launcherApi.accounts.delete({ accountId: account.id })
-		notice.value = t('account.deleted')
-	})
-}
-
 function createWtfBackup(): Promise<void> {
 	return runAction(
 		'backup.createError',
@@ -625,15 +606,21 @@ async function deleteFpsPatch(): Promise<void> {
 	)
 }
 
-function launchGame(): Promise<void> {
-	if (updating.value) return Promise.resolve()
+function launchGame(manual = false): Promise<void> {
+	if (updating.value || gameLaunching.value || !activeClient.value) return Promise.resolve()
+	const clientId = activeClient.value.id
+	accountModalOpen.value = false
 	return runAction(
 		'game.launchError',
 		async () => {
 			if (miningState.value?.status === 'running') {
 				miningState.value = await launcherApi.mining.stop()
 			}
-			await launcherApi.wow.launchGame()
+			try {
+				await launcherApi.wow.launchGame({ clientId, manual })
+			} finally {
+				accounts.value = await launcherApi.accounts.list().catch(() => accounts.value)
+			}
 			notice.value = t('game.launched')
 			if (settings.value?.closeOnLaunch) window.close()
 		},
@@ -856,7 +843,8 @@ async function refreshMiningState(): Promise<void> {
 <template>
 	<main class="shell">
 		<DashboardHeader
-			:accounts="accounts"
+			:account-label="accountLabel"
+			:account-disabled="!activeClient || gameLaunching || clientSwitching"
 			:github-token-status="githubTokenStatus"
 			:settings="settings"
 			:client-switch-disabled="clientBusy"
@@ -864,8 +852,6 @@ async function refreshMiningState(): Promise<void> {
 			:eyebrow="activeEyebrow"
 			@open-token="tokenModalOpen = true"
 			@open-account="accountModalOpen = true"
-			@select-account="selectAccount"
-			@delete-account="deleteAccount"
 			@select-client="selectClient"
 			@add-client="addClient"
 		/>
@@ -876,6 +862,7 @@ async function refreshMiningState(): Promise<void> {
 			<Transition name="section-fade" mode="out-in">
 				<div :key="activeSection" class="workspace-section">
 					<DashboardOverviewPanel
+						:play-label="playLabel"
 						v-if="activeSection === 'dashboard'"
 						:client="activeClient"
 						:wow-validation="wowValidation"
@@ -899,7 +886,7 @@ async function refreshMiningState(): Promise<void> {
 						:launching-game="gameLaunching"
 						:client-switch-disabled="clientBusy"
 						@select-wow-path="selectWowPath"
-						@launch-game="launchGame"
+						@launch-game="launchGame()"
 						@install-fps-patch="installFpsPatch"
 						@delete-fps-patch="deleteFpsPatch"
 						@check-app-update="checkAppUpdate"
@@ -935,7 +922,7 @@ async function refreshMiningState(): Promise<void> {
 						:update="update"
 						@retry="retryUpdate"
 						@dismiss="dismissUpdate"
-						@launch-game="launchGame"
+						@launch-game="launchGame()"
 						:can-launch="Boolean(wowValidation?.valid) && !gameLaunching"
 						:progress="clientCheckProgress"
 						@select-source="selectClientPatchSource"
@@ -1044,6 +1031,9 @@ async function refreshMiningState(): Promise<void> {
 		</section>
 
 		<DashboardFooter
+			:play-label="playLabel"
+			:accounts-disabled="!activeClient || gameLaunching || clientSwitching"
+			@open-account="accountModalOpen = true"
 			:checking-client="clientChecking || updating"
 			:checking-addons="addonChecking"
 			:addon-update-count="addonUpdateCount"
@@ -1054,7 +1044,7 @@ async function refreshMiningState(): Promise<void> {
 			@check-client="checkClient"
 			@cancel-client-check="cancelClientCheck"
 			@check-addons="checkAddons"
-			@launch-game="launchGame"
+			@launch-game="launchGame()"
 		/>
 
 		<ClientPathModal v-if="shouldShowClientPathModal" :error="error" @add="addClient" />
@@ -1069,11 +1059,13 @@ async function refreshMiningState(): Promise<void> {
 		/>
 
 		<AccountModal
-			v-if="accountModalOpen"
-			v-model:login="accountLogin"
-			v-model:password="accountPassword"
-			:error="accountModalError"
-			@save="addAccount"
+			v-if="accountModalOpen && activeClient"
+			:key="activeClient.id"
+			v-model="accounts"
+			:client="activeClient"
+			:can-play="Boolean(wowValidation?.valid) && !updating && !gameLaunching"
+			@play="launchGame()"
+			@manual="launchGame(true)"
 			@close="accountModalOpen = false"
 		/>
 	</main>
