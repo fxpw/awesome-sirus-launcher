@@ -30,6 +30,32 @@ describe('game launch service', () => {
 		expect(result.executablePath).toBe(join(wowPath, 'run.exe'))
 	})
 
+	it('guards the active client, prevents overlapping launches and reports a partial start', async () => {
+		const wowPath = await mkdtemp(join(tmpdir(), 'sirus-dual-launch-'))
+		for (const dir of ['WTF', 'Data', 'Interface']) await mkdir(join(wowPath, dir))
+		await writeFile(join(wowPath, 'run.exe'), '')
+		const calls: string[][] = []
+		const service = createGameLaunchService(
+			createMemorySettingsStore({ wowPath, activeClientId: 'main' }),
+			async (_, __, args) => {
+				calls.push(args)
+				if (calls.length === 2) throw new Error('test-only-sensitive-data')
+			},
+			async (_, clientId, manual) => {
+				expect(clientId).toBe('main')
+				return manual ? [[]] : [['first'], ['second']]
+			}
+		)
+		await expect(service.launch({ clientId: 'other', manual: false })).rejects.toThrow(
+			/другой клиент/
+		)
+		const first = service.launch()
+		await expect(service.launch()).rejects.toThrow(/уже запускается/)
+		await expect(first).rejects.toThrow(/^Первое окно запущено, второе открыть не удалось\.$/)
+		await service.launch({ clientId: 'main', manual: true })
+		expect(calls).toEqual([['first'], ['second'], []])
+	})
+
 	it('rejects launch when run.exe is missing', async () => {
 		const root = await mkdtemp(join(tmpdir(), 'sirus-game-launch-missing-'))
 		const wowPath = join(root, 'wow')

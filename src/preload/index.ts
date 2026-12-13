@@ -65,6 +65,10 @@ const api: LauncherApi = {
 	},
 	accounts: {
 		list: () => ipcRenderer.invoke(ipcChannels.accounts.list),
+		signIn: (input) => ipcRenderer.invoke(ipcChannels.accounts.signIn, input),
+		refresh: (input) => ipcRenderer.invoke(ipcChannels.accounts.refresh, input),
+		favorite: (input) => ipcRenderer.invoke(ipcChannels.accounts.favorite, input),
+		plan: (input) => ipcRenderer.invoke(ipcChannels.accounts.plan, input),
 		add: (input: AddAccountInput) => ipcRenderer.invoke(ipcChannels.accounts.add, input),
 		select: (input: SelectAccountInput) =>
 			ipcRenderer.invoke(ipcChannels.accounts.select, input),
@@ -140,7 +144,7 @@ const api: LauncherApi = {
 			ipcRenderer.invoke(ipcChannels.wow.validatePath, wowPath),
 		previewAccountConfig: (input: AccountConfigInput) =>
 			ipcRenderer.invoke(ipcChannels.wow.previewAccountConfig, input),
-		launchGame: () => ipcRenderer.invoke(ipcChannels.wow.launchGame)
+		launchGame: (input) => ipcRenderer.invoke(ipcChannels.wow.launchGame, input)
 	}
 }
 

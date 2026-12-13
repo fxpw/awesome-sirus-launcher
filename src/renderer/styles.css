@@ -779,6 +779,171 @@ nav {
 	overflow: hidden;
 }
 
+.play-buttons {
+	display: flex;
+	gap: 1px;
+	min-width: 0;
+}
+.play-buttons .button:first-child {
+	border-radius: var(--radius-sm) 0 0 var(--radius-sm);
+	max-width: 210px;
+}
+.play-buttons .button:last-child {
+	padding: 0 8px;
+	border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+.play-buttons span,
+.roster__selection,
+.roster__name,
+.roster__pick > span,
+.roster__row strong {
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+.modal-shell.roster {
+	width: min(700px, 100%);
+	max-height: calc(100dvh - 48px);
+	display: flex;
+	flex-direction: column;
+	overflow: auto;
+	gap: 14px;
+}
+.roster__toolbar,
+.roster__actions,
+.roster__row,
+.roster__character,
+.roster__name,
+.roster__pick {
+	display: flex;
+	align-items: center;
+	gap: 8px;
+	min-width: 0;
+}
+.roster__toolbar .field {
+	flex: 1;
+	min-width: 115px;
+}
+.roster__list {
+	scrollbar-color: var(--line-hover) transparent;
+	grid-auto-rows: max-content;
+	padding-right: 3px;
+	display: grid;
+	gap: 10px;
+	overflow: auto;
+	min-height: 80px;
+	scrollbar-width: thin;
+}
+.roster__account {
+	border-radius: var(--radius-md);
+	background: var(--surface-muted);
+	border: 1px solid var(--line);
+	overflow: hidden;
+	flex: none;
+}
+.roster__row {
+	padding: 7px 10px 7px 14px;
+	min-height: 48px;
+}
+.roster__row strong {
+	max-width: 210px;
+}
+.roster__row .icon-button,
+.roster__character .icon-button {
+	width: 30px;
+	height: 30px;
+	flex-shrink: 0;
+}
+.roster__space {
+	flex: 1;
+}
+.roster__tag,
+.roster__expired {
+	color: var(--text-muted);
+	font-size: 12px;
+}
+.roster__expired,
+.roster__character .icon-button[aria-pressed='true'] {
+	color: var(--warning);
+}
+.roster__empty {
+	text-align: center;
+	padding: 24px;
+}
+.roster__character {
+	padding: 0 10px;
+	border-top: 1px solid var(--line);
+}
+.roster__character.is-selected {
+	background: var(--ok-soft);
+	color: var(--ok);
+}
+.roster__pick {
+	display: grid;
+	flex: 1;
+	grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) 65px 20px;
+	text-align: left;
+	height: 42px;
+	border: 0;
+	background: none;
+	color: inherit;
+	font-size: 13px;
+	cursor: pointer;
+}
+.roster__character:hover {
+	background: var(--surface-hover);
+}
+.roster__name {
+	font-weight: 600;
+}
+.roster__name[data-class='1'] {
+	color: #dcb691;
+}
+.roster__name[data-class='2'] {
+	color: #f58cba;
+}
+.roster__name[data-class='3'] {
+	color: #abd473;
+}
+.roster__name[data-class='4'] {
+	color: #fff569;
+}
+.roster__name[data-class='5'] {
+	color: #fff;
+}
+.roster__name[data-class='6'] {
+	color: #ff627e;
+}
+.roster__name[data-class='7'] {
+	color: #6cadff;
+}
+.roster__name[data-class='8'] {
+	color: #69ccf0;
+}
+.roster__name[data-class='9'] {
+	color: #b4a1ef;
+}
+.roster__name[data-class='11'] {
+	color: #ff9944;
+}
+.roster__actions {
+	padding-top: 12px;
+	border-top: 1px solid var(--line);
+}
+.roster__selection {
+	flex: 1;
+	text-align: right;
+	font-size: 13px;
+	color: var(--text-soft);
+	margin-right: 6px;
+}
+.roster__form {
+	display: grid;
+	gap: 12px;
+}
+.roster .button {
+	flex-shrink: 0;
+}
 .footerbar__actions {
 	display: flex;
 	align-items: center;

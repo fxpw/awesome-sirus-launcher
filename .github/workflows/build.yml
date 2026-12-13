@@ -71,6 +71,8 @@ jobs:
               run: npm run check
 
             - name: Build
+              env:
+                  ASL_SIRUS_PUBLIC_CLIENT_ID: ${{ vars.ASL_SIRUS_PUBLIC_CLIENT_ID }}
               run: npx electron-vite build
 
             - name: Package

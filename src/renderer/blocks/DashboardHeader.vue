@@ -1,12 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Check, ChevronDown, Palette, Plus, Trash2 } from '@lucide/vue'
-import type {
-	AccountListResult,
-	AccountSummary,
-	GitHubTokenStatus,
-	LauncherSettings
-} from '@shared/contracts'
+import { Check, ChevronDown, Palette, Plus, Users } from '@lucide/vue'
+import type { GitHubTokenStatus, LauncherSettings } from '@shared/contracts'
 import { localeLabels, type Locale, type MessageKey } from '@renderer/shared/i18n'
 import { getActiveClient, getPatchTypeLabel } from '@renderer/shared/clients'
 import { isFocusLeaving } from '@renderer/shared/focus'
@@ -15,7 +10,8 @@ import { type Theme, useTheme } from '@renderer/composables/useTheme'
 
 const props = defineProps<{
 	githubTokenStatus: GitHubTokenStatus
-	accounts: AccountListResult
+	accountLabel: string
+	accountDisabled: boolean
 	settings: LauncherSettings | null
 	clientSwitchDisabled: boolean
 	title: string
@@ -25,8 +21,7 @@ const props = defineProps<{
 const emit = defineEmits<{
 	openToken: []
 	openAccount: []
-	selectAccount: [accountId: string]
-	deleteAccount: [account: AccountSummary]
+
 	selectClient: [clientId: string]
 	addClient: []
 }>()
@@ -36,20 +31,10 @@ const { currentTheme, themeOptions, setTheme } = useTheme()
 const themeLabels: Record<Theme, MessageKey> = { akatsuki: 'theme.akatsuki', innk: 'theme.innk' }
 const localeMenuOpen = ref(false)
 const themeMenuOpen = ref(false)
-const accountMenuOpen = ref(false)
+
 const clientMenuOpen = ref(false)
 
-const selectedAccount = computed(
-	() =>
-		props.accounts.accounts.find(
-			(account) => account.id === props.accounts.selectedAccountId
-		) ?? null
-)
 const activeClient = computed(() => getActiveClient(props.settings))
-
-function closeAccountMenu(event: FocusEvent): void {
-	if (isFocusLeaving(event)) accountMenuOpen.value = false
-}
 
 function closeClientMenu(event: FocusEvent): void {
 	if (isFocusLeaving(event)) clientMenuOpen.value = false
@@ -81,21 +66,6 @@ function closeThemeMenu(event: FocusEvent): void {
 function selectTheme(theme: Theme): void {
 	setTheme(theme)
 	themeMenuOpen.value = false
-}
-
-function selectAccount(accountId: string): void {
-	emit('selectAccount', accountId)
-	accountMenuOpen.value = false
-}
-
-function deleteAccount(account: AccountSummary): void {
-	emit('deleteAccount', account)
-	accountMenuOpen.value = false
-}
-
-function openAccountModal(): void {
-	emit('openAccount')
-	accountMenuOpen.value = false
 }
 </script>
 
@@ -221,56 +191,17 @@ function openAccountModal(): void {
 					})
 				}}
 			</button>
-			<div class="account-select" @focusout="closeAccountMenu">
-				<button
-					class="account-select__button"
-					type="button"
-					:aria-expanded="accountMenuOpen"
-					@click="accountMenuOpen = !accountMenuOpen"
-				>
-					<span>
-						{{ selectedAccount ? selectedAccount.login : t('account.select.empty') }}
-					</span>
-					<ChevronDown :size="16" />
-				</button>
-				<div v-if="accountMenuOpen" class="account-select__menu">
-					<div
-						v-for="account in accounts.accounts"
-						:key="account.id"
-						class="account-select__row"
-					>
-						<button
-							class="account-select__option"
-							:class="{
-								'account-select__option--active':
-									account.id === accounts.selectedAccountId
-							}"
-							type="button"
-							@click="selectAccount(account.id)"
-						>
-							<span>{{ account.login }}</span>
-							<Check v-if="account.id === accounts.selectedAccountId" :size="16" />
-						</button>
-						<button
-							class="account-select__delete"
-							type="button"
-							:title="t('account.delete')"
-							:aria-label="t('account.deleteLabel', { login: account.login })"
-							@click="deleteAccount(account)"
-						>
-							<Trash2 :size="15" />
-						</button>
-					</div>
-					<button
-						class="account-select__option account-select__option--add"
-						type="button"
-						@click="openAccountModal"
-					>
-						<span>{{ t('account.add') }}</span>
-						<Plus :size="16" />
-					</button>
-				</div>
-			</div>
+			<button
+				class="account-select__button"
+				type="button"
+				:disabled="accountDisabled"
+				:title="accountLabel"
+				aria-haspopup="dialog"
+				@click="emit('openAccount')"
+			>
+				<Users :size="15" /><span>{{ accountLabel }}</span>
+				<ChevronDown :size="16" />
+			</button>
 		</div>
 	</header>
 </template>

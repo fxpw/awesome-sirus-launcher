@@ -38,6 +38,10 @@ export const ipcChannels = {
 	},
 	accounts: {
 		list: 'accounts:list',
+		signIn: 'accounts:sign-in',
+		refresh: 'accounts:refresh',
+		favorite: 'accounts:favorite',
+		plan: 'accounts:plan',
 		add: 'accounts:add',
 		select: 'accounts:select',
 		delete: 'accounts:delete'
@@ -206,7 +210,44 @@ export interface AccountConfigPreview {
 	touchedKeys: string[]
 }
 
+export interface SirusCharacter {
+	id: string
+	name: string
+	realmId: number
+	realm: string
+	level: number
+	classId: number
+}
+
+export interface LaunchTarget {
+	accountId: string
+	characterId?: string
+}
+
+export interface LaunchPlan {
+	clientId: string
+	targets: LaunchTarget[]
+}
+
+export interface SirusSignIn extends AccountCredentials {
+	code?: string
+	accountId?: string
+}
+
+export interface CharacterFavorite {
+	accountId: string
+	characterId: string
+}
+
+export type SignInResult =
+	{ kind: 'code' | 'invalidCode' } | { kind: 'signedIn'; list: AccountListResult }
+
 export interface AccountSummary {
+	sirus?: {
+		characters: SirusCharacter[]
+		favorites: string[]
+		expired: boolean
+	}
 	id: string
 	login: string
 }
@@ -214,9 +255,15 @@ export interface AccountSummary {
 export interface AccountListResult {
 	accounts: AccountSummary[]
 	selectedAccountId?: string
+	plans?: LaunchPlan[]
+	sirusAvailable?: boolean
 }
 
-export interface AddAccountInput {
+export interface AddAccountInput extends AccountCredentials {
+	clientId?: string
+}
+
+interface AccountCredentials {
 	login: string
 	password: string
 }
@@ -309,6 +356,10 @@ export interface FpsPatchDeleteResult {
 	deleted: boolean
 }
 
+export interface GameLaunchInput {
+	manual: boolean
+	clientId: string
+}
 export interface GameLaunchResult {
 	launchedAt: string
 	executablePath: string
@@ -618,6 +669,10 @@ export interface LauncherApi {
 	}
 	accounts: {
 		list(): Promise<AccountListResult>
+		signIn(input: SirusSignIn): Promise<SignInResult>
+		refresh(input: SelectAccountInput): Promise<AccountListResult>
+		favorite(input: CharacterFavorite): Promise<AccountListResult>
+		plan(input: LaunchPlan): Promise<AccountListResult>
 		add(input: AddAccountInput): Promise<AccountListResult>
 		select(input: SelectAccountInput): Promise<AccountListResult>
 		delete(input: DeleteAccountInput): Promise<AccountListResult>
@@ -663,6 +718,6 @@ export interface LauncherApi {
 	wow: {
 		validatePath(wowPath: string): Promise<WowPathValidation>
 		previewAccountConfig(input: AccountConfigInput): Promise<AccountConfigPreview>
-		launchGame(): Promise<GameLaunchResult>
+		launchGame(input?: GameLaunchInput): Promise<GameLaunchResult>
 	}
 }

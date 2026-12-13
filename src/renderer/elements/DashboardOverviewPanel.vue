@@ -49,6 +49,7 @@ const props = defineProps<{
 	updatingClient: boolean
 	installingFpsPatch: boolean
 	creatingBackup: boolean
+	playLabel: string
 	launchingGame: boolean
 	clientSwitchDisabled: boolean
 }>()
@@ -191,7 +192,7 @@ function appUpdateLabel(): string {
 					@click="$emit('launchGame')"
 				>
 					<Play :size="15" />
-					{{ launchingGame ? t('game.launching') : t('game.launch') }}
+					{{ launchingGame ? t('game.launching') : playLabel }}
 				</BaseButton>
 			</div>
 		</div>

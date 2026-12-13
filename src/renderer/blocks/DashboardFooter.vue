@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import BaseButton from '@renderer/components/BaseButton.vue'
 import { useLocale } from '@renderer/composables/useLocale'
-import { Play, Puzzle, SearchCheck, X } from '@lucide/vue'
+import { Play, ChevronUp, Puzzle, SearchCheck, X } from '@lucide/vue'
 
 defineProps<{
+	playLabel: string
+	accountsDisabled: boolean
 	checkingClient: boolean
 	checkingAddons: boolean
 	addonUpdateCount: number
@@ -14,6 +16,7 @@ defineProps<{
 }>()
 
 defineEmits<{
+	openAccount: []
 	checkClient: []
 	cancelClientCheck: []
 	checkAddons: []
@@ -56,13 +59,24 @@ const { t } = useLocale()
 		>
 			{{ statusText }}
 		</div>
-		<BaseButton
-			variant="accent"
-			:disabled="!canLaunchGame || launchingGame"
-			@click="$emit('launchGame')"
-		>
-			<Play :size="16" />
-			{{ launchingGame ? t('game.launching') : t('game.launch') }}
-		</BaseButton>
+		<div class="play-buttons">
+			<BaseButton
+				:title="playLabel"
+				variant="accent"
+				:disabled="!canLaunchGame || launchingGame"
+				@click="$emit('launchGame')"
+			>
+				<Play :size="16" />
+				<span>{{ launchingGame ? t('game.launching') : playLabel }}</span>
+			</BaseButton>
+			<BaseButton
+				variant="accent"
+				aria-haspopup="dialog"
+				:aria-label="t('roster.title')"
+				:disabled="accountsDisabled"
+				@click="$emit('openAccount')"
+				><ChevronUp :size="16"
+			/></BaseButton>
+		</div>
 	</footer>
 </template>
