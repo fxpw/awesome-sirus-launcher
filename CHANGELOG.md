@@ -4,7 +4,7 @@
 
 Формат основан на Keep a Changelog, версии ведутся по SemVer.
 
-## [Unreleased]
+## [1.0.41] - 2026-12-13
 
 ### Changed
 
