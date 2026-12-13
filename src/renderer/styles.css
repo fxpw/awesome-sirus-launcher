@@ -2212,12 +2212,28 @@ select.field option {
 	transform: rotate(-90deg);
 }
 
+.addon-table-section__filters {
+	display: flex;
+	align-items: center;
+	justify-content: flex-end;
+	gap: 8px;
+	flex: 1 1 338px;
+	max-width: clamp(338px, 57%, 493px);
+	margin-left: auto;
+	min-width: 0;
+}
+
+.addon-table-section__installed {
+	padding: 0 10px;
+}
+
 .addon-table-section__search {
 	position: relative;
 	display: flex;
 	align-items: center;
-	width: min(280px, 100%);
-	margin-left: auto;
+	flex: 1 1 140px;
+	max-width: 280px;
+	min-width: 0;
 }
 
 .addon-table-section__search svg {
@@ -2785,9 +2801,9 @@ select.field option {
 		grid-template-columns: 1fr;
 	}
 
+	.addon-table-section__filters,
 	.addon-table-section__search {
-		width: 100%;
-		margin-left: 0;
+		max-width: none;
 	}
 }
 
