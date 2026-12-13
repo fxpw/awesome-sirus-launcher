@@ -89,6 +89,13 @@ const api: LauncherApi = {
 			return () => ipcRenderer.removeListener(ipcChannels.progress.clientCheck, wrapped)
 		},
 		cancelCheck: () => ipcRenderer.invoke(ipcChannels.client.cancelCheck),
+		cancelUpdate: () => ipcRenderer.invoke(ipcChannels.client.cancelUpdate),
+		onUpdateProgress: (listener) => {
+			const wrapped = (_event: unknown, progress: Parameters<typeof listener>[0]) =>
+				listener(progress)
+			ipcRenderer.on(ipcChannels.progress.clientUpdate, wrapped)
+			return () => ipcRenderer.removeListener(ipcChannels.progress.clientUpdate, wrapped)
+		},
 		clearCheckCache: () => ipcRenderer.invoke(ipcChannels.client.clearCheckCache),
 		downloadFile: (input: ClientPatchFileInput) =>
 			ipcRenderer.invoke(ipcChannels.client.downloadFile, input),

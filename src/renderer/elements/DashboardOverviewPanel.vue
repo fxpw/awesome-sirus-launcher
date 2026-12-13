@@ -7,6 +7,8 @@ import type {
 	WowPathValidation,
 	WtfBackupSummary
 } from '@shared/contracts'
+import ClientUpdatePanel from '@renderer/elements/ClientUpdatePanel.vue'
+import { type ClientUpdateState } from '@renderer/shared/clientUpdate'
 import BaseButton from '@renderer/components/BaseButton.vue'
 import StatusBadge from '@renderer/components/StatusBadge.vue'
 import { useLocale } from '@renderer/composables/useLocale'
@@ -32,6 +34,7 @@ const backupErrorAgeMs = 14 * 24 * 60 * 60 * 1000
 
 const props = defineProps<{
 	client: WowClient | null
+	update: ClientUpdateState | null
 	wowValidation: WowPathValidation | null
 	fpsPatchStatus: FpsPatchStatus | null
 	clientCheckResult: ClientCheckResult | null
@@ -51,6 +54,9 @@ const props = defineProps<{
 }>()
 
 defineEmits<{
+	retry: []
+	dismiss: []
+	details: []
 	selectWowPath: []
 	launchGame: []
 	installFpsPatch: []
@@ -181,7 +187,7 @@ function appUpdateLabel(): string {
 					{{ t('wow.select') }}
 				</BaseButton>
 				<BaseButton
-					:disabled="!wowValidation?.valid || launchingGame"
+					:disabled="!wowValidation?.valid || launchingGame || updatingClient"
 					@click="$emit('launchGame')"
 				>
 					<Play :size="15" />
@@ -268,38 +274,47 @@ function appUpdateLabel(): string {
 				<SearchCheck :size="14" aria-hidden="true" />
 				{{ t('dashboard.tile.clientCheck') }}
 			</span>
-			<strong>{{ clientLabel() }}</strong>
-			<StatusBadge :tone="clientTone()">
-				{{
-					clientCheckResult
-						? t('dashboard.status.checked')
-						: t('dashboard.status.notChecked')
-				}}
-			</StatusBadge>
-			<div class="tile-actions">
-				<BaseButton
-					:variant="checkingClient ? 'danger' : 'primary'"
-					@click="checkingClient ? $emit('cancelClientCheck') : $emit('checkClient')"
-				>
-					<X v-if="checkingClient" :size="15" />
-					<SearchCheck v-else :size="15" />
-					{{ checkingClient ? t('clientCheck.stop') : t('clientCheck.check') }}
-				</BaseButton>
-				<BaseButton
-					v-if="hasClientProblems()"
-					:disabled="checkingClient || updatingClient"
-					@click="$emit('updateClient')"
-				>
-					<Download :size="15" />
+			<ClientUpdatePanel
+				v-if="update"
+				:update="update"
+				compact
+				@details="$emit('details')"
+				@retry="$emit('retry')"
+				@dismiss="$emit('dismiss')"
+				@stop="$emit('cancelClientCheck')"
+			/>
+			<template v-else>
+				<strong>{{ clientLabel() }}</strong>
+				<StatusBadge :tone="clientTone()">
 					{{
-						updatingClient
-							? t('clientCheck.downloadingAll')
-							: clientCheckResult?.obsolete
+						clientCheckResult
+							? t('dashboard.status.checked')
+							: t('dashboard.status.notChecked')
+					}}
+				</StatusBadge>
+				<div class="tile-actions">
+					<BaseButton
+						:variant="checkingClient ? 'danger' : 'primary'"
+						@click="checkingClient ? $emit('cancelClientCheck') : $emit('checkClient')"
+					>
+						<X v-if="checkingClient" :size="15" />
+						<SearchCheck v-else :size="15" />
+						{{ checkingClient ? t('clientCheck.stop') : t('clientCheck.check') }}
+					</BaseButton>
+					<BaseButton
+						v-if="hasClientProblems()"
+						:disabled="checkingClient || updatingClient"
+						@click="$emit('updateClient')"
+					>
+						<Download :size="15" />
+						{{
+							clientCheckResult?.obsolete
 								? t('clientCheck.fixAll')
 								: t('clientCheck.updateAll')
-					}}
-				</BaseButton>
-			</div>
+						}}
+					</BaseButton>
+				</div>
+			</template>
 		</div>
 
 		<div class="info-tile">

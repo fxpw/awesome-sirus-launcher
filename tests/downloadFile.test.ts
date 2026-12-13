@@ -29,6 +29,32 @@ describe('download file', () => {
 		vi.unstubAllGlobals()
 	})
 
+	it('reports cumulative bytes and distinguishes a user stop from a timeout', async () => {
+		const controller = new AbortController()
+		const bytes: number[] = []
+		vi.stubGlobal(
+			'fetch',
+			async () =>
+				new Response(
+					new ReadableStream({
+						start(stream) {
+							stream.enqueue(new Uint8Array([1, 2, 3]))
+						}
+					})
+				)
+		)
+		const request = downloadFile('https://example.test/patch', join(root, 'patch.tmp'), {
+			signal: controller.signal,
+			onBytes: (received) => {
+				bytes.push(received)
+				controller.abort()
+			}
+		})
+		await expect(request).rejects.toMatchObject({ name: 'AbortError' })
+		expect(bytes).toEqual([3])
+		expect(vi.getTimerCount()).toBe(0)
+	})
+
 	it('aborts a download whose body stops sending data', async () => {
 		vi.stubGlobal('fetch', async () => {
 			return new Response(
@@ -81,10 +107,14 @@ describe('download file', () => {
 		})
 
 		const targetPath = join(root, 'file.tmp')
-		const download = track(downloadFile('https://example.test/file', targetPath))
+		const bytes: number[] = []
+		const download = track(
+			downloadFile('https://example.test/file', targetPath, { onBytes: (n) => bytes.push(n) })
+		)
 		await vi.advanceTimersByTimeAsync(120_000)
 		await expect(download.result).resolves.toBeUndefined()
 		expect(sent).toBe(5)
+		expect(bytes).toEqual([1, 2, 3, 4, 5])
 		expect([...(await readFile(targetPath))]).toEqual([1, 2, 3, 4, 5])
 	})
 

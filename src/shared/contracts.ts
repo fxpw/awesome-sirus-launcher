@@ -51,6 +51,7 @@ export const ipcChannels = {
 		list: 'client:list',
 		check: 'client:check',
 		cancelCheck: 'client:cancel-check',
+		cancelUpdate: 'client:cancel-update',
 		clearCheckCache: 'client:clear-check-cache',
 		downloadFile: 'client:download-file',
 		downloadMissing: 'client:download-missing',
@@ -70,6 +71,7 @@ export const ipcChannels = {
 	},
 	progress: {
 		clientCheck: 'progress:client-check',
+		clientUpdate: 'progress:client-update',
 		addons: 'progress:addons'
 	},
 	mining: {
@@ -368,12 +370,37 @@ export interface ClientPatchSourceInput {
 	sourceUrl?: string
 }
 
+export type ClientUpdateProgress =
+	| { phase: 'manifest' | 'cancelled' }
+	| {
+			phase: 'scanning' | 'cleaning' | 'finalizing'
+			current: number
+			total: number
+			fileName: string
+	  }
+	| { phase: 'queue'; files: ClientPatchFileInput[]; totalBytes: number }
+	| {
+			phase: 'downloading' | 'verifying' | 'installing'
+			file: ClientPatchFileInput
+			current: number
+			total: number
+			fileBytes: number
+			fileSize: number
+			downloadedBytes: number
+			totalBytes: number
+			bytesPerSecond: number
+	  }
+	| { phase: 'installed'; file: ClientPatchCheckFile }
+	| { phase: 'deleted'; file: ClientPatchFileInput }
+
 export interface ClientPatchDownloadResult {
+	check: ClientCheckResult
 	downloadedAt: string
 	file: ClientPatchCheckFile
 }
 
 export interface ClientPatchDownloadAllResult {
+	check: ClientCheckResult
 	downloadedAt: string
 	total: number
 	files: ClientPatchCheckFile[]
@@ -605,6 +632,8 @@ export interface LauncherApi {
 		check(input?: ClientPatchSourceInput): Promise<ClientCheckResult>
 		onCheckProgress(listener: (progress: ClientCheckProgress) => void): () => void
 		cancelCheck(): Promise<void>
+		onUpdateProgress(listener: (progress: ClientUpdateProgress) => void): () => void
+		cancelUpdate(): Promise<void>
 		clearCheckCache(): Promise<void>
 		downloadFile(input: ClientPatchFileInput): Promise<ClientPatchDownloadResult>
 		downloadMissing(input?: ClientPatchSourceInput): Promise<ClientPatchDownloadAllResult>

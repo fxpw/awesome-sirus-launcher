@@ -36,12 +36,22 @@ import {
 	selectClientPatchObsoleteCandidates
 } from '@core/clientPatches/clientPatches'
 import { updateWowClient } from '@core/settings/launcherSettings'
+import type { DownloadOptions } from '@main/downloads/downloadFile'
+import {
+	createTransferQueue,
+	type ClientTransfer,
+	type UpdateProgressHandler
+} from './clientTransfer'
 import { moveFile } from '@main/files/moveFile'
 import type { SettingsStore } from '@main/settings/fileSettingsStore'
 
 export type FetchJson = (url: string, options?: { signal?: AbortSignal }) => Promise<unknown>
 export type HashFile = (filePath: string, options?: { signal?: AbortSignal }) => Promise<string>
-export type DownloadFile = (url: string, targetPath: string) => Promise<void>
+export type DownloadFile = (
+	url: string,
+	targetPath: string,
+	options?: DownloadOptions
+) => Promise<void>
 type ClientCheckProgressHandler = (progress: ClientCheckProgress) => void
 
 export interface ClientMd5CacheKey {
@@ -88,8 +98,15 @@ export interface ClientPatchService {
 	): Promise<ClientCheckResult>
 	cancelCheck(): Promise<void>
 	clearCheckCache(): Promise<void>
-	downloadFile(input: ClientPatchFileInput): Promise<ClientPatchDownloadResult>
-	downloadMissing(input?: ClientPatchSourceInput): Promise<ClientPatchDownloadAllResult>
+	cancelUpdate(): Promise<void>
+	downloadFile(
+		input: ClientPatchFileInput,
+		onProgress?: UpdateProgressHandler
+	): Promise<ClientPatchDownloadResult>
+	downloadMissing(
+		input?: ClientPatchSourceInput,
+		onProgress?: UpdateProgressHandler
+	): Promise<ClientPatchDownloadAllResult>
 	listPatchTypes(): Promise<ClientPatchTypesResult>
 	detectPatchType(input: WowClientIdInput): Promise<LauncherSettings>
 	detectPatchListTypeForPath(wowPath: string): Promise<string>
@@ -104,9 +121,10 @@ export function createClientPatchService(
 	md5Cache: ClientMd5Cache = emptyClientMd5Cache
 ): ClientPatchService {
 	let activeCheckController: AbortController | undefined
+	let activeUpdateController: AbortController | undefined
 
 	function createCheckController(): AbortController {
-		if (activeCheckController && !activeCheckController.signal.aborted) {
+		if (activeCheckController || activeUpdateController) {
 			throw new Error('Проверка клиента уже выполняется')
 		}
 
@@ -209,6 +227,155 @@ export function createClientPatchService(
 		return { settings, manifest }
 	}
 
+	async function inspectManifest(
+		settings: LauncherSettings,
+		manifest: ClientPatchManifest,
+		signal: AbortSignal,
+		onProgress?: ClientCheckProgressHandler,
+		onStartFile?: (patch: CoreClientPatchManifestFile, index: number) => void
+	): Promise<ClientCheckResult> {
+		const files: ClientCheckResult['files'] = []
+		onProgress?.({
+			phase: 'checking',
+			current: 0,
+			total: manifest.patches.length,
+			percent: 0,
+			sourceUrl: manifest.sourceUrl
+		})
+
+		for (const [index, patch] of manifest.patches.entries()) {
+			onStartFile?.(patch, index)
+			files.push(await checkPatchFile(settings.wowPath, patch, hashFile, md5Cache, signal))
+			onProgress?.({
+				phase: 'checking',
+				current: index + 1,
+				total: manifest.patches.length,
+				percent: calculateClientCheckPercent(index + 1, manifest.patches.length),
+				fileName: patch.fileName,
+				relativePath: patch.relativePath,
+				sourceUrl: manifest.sourceUrl
+			})
+		}
+		throwIfClientCheckCancelled(signal)
+		for (const obsolete of await findObsoletePatchFiles(settings.wowPath, manifest)) {
+			files.push(obsolete.file)
+		}
+		throwIfClientCheckCancelled(signal)
+
+		return {
+			checkedAt: new Date().toISOString(),
+			sourceUrl: manifest.sourceUrl,
+			availableSourceUrls: [...clientPatchSourceUrls],
+			patchListType: manifest.patchListType,
+			total: files.length,
+			...countPatchStatuses(files),
+			files
+		}
+	}
+
+	async function update(
+		input: ClientPatchSourceInput | ClientPatchFileInput | undefined,
+		emit: UpdateProgressHandler
+	): Promise<ClientPatchDownloadAllResult> {
+		if (activeCheckController || activeUpdateController)
+			throw new Error('Проверка или обновление клиента уже выполняется')
+		const controller = new AbortController()
+		activeUpdateController = controller
+		const { signal } = controller
+		try {
+			emit({ phase: 'manifest' })
+			const { settings, manifest } = await loadManifest(input, signal)
+			const deletedFiles: string[] = []
+			const patches: CoreClientPatchManifestFile[] = []
+			if (input && 'fileName' in input) {
+				patches.push(findManifestPatch(manifest.patches, input))
+			} else {
+				const obsolete = await findObsoletePatchFiles(settings.wowPath, manifest)
+				for (const [index, item] of obsolete.entries()) {
+					signal.throwIfAborted()
+					const { fileName, relativePath, targetPath } = item.file
+					emit({
+						phase: 'cleaning',
+						current: index + 1,
+						total: obsolete.length,
+						fileName
+					})
+					try {
+						await unlink(targetPath)
+					} catch (error) {
+						throw new Error(
+							`Не удалось удалить лишний файл ${item.path}: ${getErrorMessage(error)}`
+						)
+					}
+					deletedFiles.push(item.path)
+					emit({ phase: 'deleted', file: { fileName, relativePath } })
+				}
+				for (const [index, patch] of manifest.patches.entries()) {
+					signal.throwIfAborted()
+					emit({
+						phase: 'scanning',
+						current: index + 1,
+						total: manifest.patches.length,
+						fileName: patch.fileName
+					})
+					const checked = await checkPatchFile(
+						settings.wowPath,
+						patch,
+						hashFile,
+						md5Cache,
+						signal
+					)
+					if (checked.status !== 'ok') patches.push(patch)
+				}
+			}
+			signal.throwIfAborted()
+			const transfer = createTransferQueue(patches, downloadFile, signal, emit)
+			const files: ClientPatchCheckFile[] = []
+			for (const [index, patch] of patches.entries()) {
+				signal.throwIfAborted()
+				const file = await downloadAndVerifyPatch(
+					settings.wowPath,
+					patch,
+					transfer(patch, index),
+					hashFile,
+					getTempRoot,
+					md5Cache
+				)
+				files.push(file)
+				emit({ phase: 'installed', file })
+			}
+			signal.throwIfAborted()
+			const check = await inspectManifest(
+				settings,
+				manifest,
+				signal,
+				undefined,
+				(patch, index) =>
+					emit({
+						phase: 'finalizing',
+						current: index + 1,
+						total: manifest.patches.length,
+						fileName: patch.fileName
+					})
+			)
+			return {
+				downloadedAt: new Date().toISOString(),
+				total: files.length,
+				files,
+				deletedFiles,
+				check
+			}
+		} catch (error) {
+			if (signal.aborted) {
+				emit({ phase: 'cancelled' })
+				throw new Error('Обновление клиента остановлено')
+			}
+			throw error
+		} finally {
+			activeUpdateController = undefined
+		}
+	}
+
 	return {
 		async list(input) {
 			const { settings, manifest } = await loadManifest(input)
@@ -230,44 +397,7 @@ export function createClientPatchService(
 			try {
 				const { settings, manifest } = await loadManifest(input, signal)
 				throwIfClientCheckCancelled(signal)
-				const files: ClientCheckResult['files'] = []
-				onProgress?.({
-					phase: 'checking',
-					current: 0,
-					total: manifest.patches.length,
-					percent: 0,
-					sourceUrl: manifest.sourceUrl
-				})
-
-				for (const [index, patch] of manifest.patches.entries()) {
-					files.push(
-						await checkPatchFile(settings.wowPath, patch, hashFile, md5Cache, signal)
-					)
-					onProgress?.({
-						phase: 'checking',
-						current: index + 1,
-						total: manifest.patches.length,
-						percent: calculateClientCheckPercent(index + 1, manifest.patches.length),
-						fileName: patch.fileName,
-						relativePath: patch.relativePath,
-						sourceUrl: manifest.sourceUrl
-					})
-				}
-				throwIfClientCheckCancelled(signal)
-				for (const obsolete of await findObsoletePatchFiles(settings.wowPath, manifest)) {
-					files.push(obsolete.file)
-				}
-				throwIfClientCheckCancelled(signal)
-
-				const result = {
-					checkedAt: new Date().toISOString(),
-					sourceUrl: manifest.sourceUrl,
-					availableSourceUrls: [...clientPatchSourceUrls],
-					patchListType: manifest.patchListType,
-					total: files.length,
-					...countPatchStatuses(files),
-					files
-				}
+				const result = await inspectManifest(settings, manifest, signal, onProgress)
 				onProgress?.({
 					phase: 'completed',
 					current: manifest.patches.length,
@@ -286,63 +416,15 @@ export function createClientPatchService(
 		async clearCheckCache() {
 			await md5Cache.clear()
 		},
-		async downloadFile(input) {
-			const { settings, manifest } = await loadManifest(input)
-			const patch = findManifestPatch(manifest.patches, input)
-			const file = await downloadAndVerifyPatch(
-				settings.wowPath,
-				patch,
-				downloadFile,
-				hashFile,
-				getTempRoot,
-				md5Cache
-			)
-
-			return {
-				downloadedAt: new Date().toISOString(),
-				file
-			}
+		async cancelUpdate() {
+			activeUpdateController?.abort()
 		},
-		async downloadMissing(input) {
-			const { settings, manifest } = await loadManifest(input)
-			const deletedFiles: string[] = []
-			for (const obsolete of await findObsoletePatchFiles(settings.wowPath, manifest)) {
-				try {
-					await unlink(obsolete.file.targetPath)
-				} catch (error) {
-					throw new Error(
-						`Не удалось удалить лишний файл ${obsolete.path}: ${getErrorMessage(error)}`
-					)
-				}
-				deletedFiles.push(obsolete.path)
-			}
-
-			const patchesToDownload: CoreClientPatchManifestFile[] = []
-			for (const patch of manifest.patches) {
-				const checked = await checkPatchFile(settings.wowPath, patch, hashFile, md5Cache)
-				if (checked.status !== 'ok') patchesToDownload.push(patch)
-			}
-			const files = []
-
-			for (const patch of patchesToDownload) {
-				files.push(
-					await downloadAndVerifyPatch(
-						settings.wowPath,
-						patch,
-						downloadFile,
-						hashFile,
-						getTempRoot,
-						md5Cache
-					)
-				)
-			}
-
-			return {
-				downloadedAt: new Date().toISOString(),
-				total: files.length,
-				files,
-				deletedFiles
-			}
+		async downloadFile(input, onProgress = () => {}) {
+			const { downloadedAt, files, check } = await update(input, onProgress)
+			return { downloadedAt, file: files[0], check }
+		},
+		downloadMissing(input, onProgress = () => {}) {
+			return update(input, onProgress)
 		},
 		listPatchTypes() {
 			return listPatchTypes()
@@ -504,7 +586,7 @@ async function checkPatchFile(
 async function downloadAndVerifyPatch(
 	wowPath: string,
 	patch: CoreClientPatchManifestFile,
-	downloadFile: DownloadFile,
+	transfer: ClientTransfer,
 	hashFile: HashFile,
 	getTempRoot: () => string,
 	md5Cache: ClientMd5Cache
@@ -515,18 +597,23 @@ async function downloadAndVerifyPatch(
 
 	try {
 		await mkdir(dirname(targetPath), { recursive: true })
-		await downloadFile(patch.downloadUrl, tempPath)
+		transfer.signal.throwIfAborted()
+		await transfer.download(tempPath)
+		transfer.signal.throwIfAborted()
 
 		const fileStat = await stat(tempPath)
 		if (!fileStat.isFile() || fileStat.size !== patch.size) {
 			throw new Error(`Размер скачанного файла не совпадает: ${patch.fileName}`)
 		}
 
-		const actualMd5 = await hashFile(tempPath)
+		transfer.verify()
+		const actualMd5 = await hashFile(tempPath, { signal: transfer.signal })
+		transfer.signal.throwIfAborted()
 		if (!isExpectedMd5(actualMd5, patch.md5)) {
 			throw new Error(`MD5 скачанного файла не совпадает: ${patch.fileName}`)
 		}
 
+		transfer.install()
 		await moveFile(tempPath, targetPath)
 		const targetStat = await stat(targetPath)
 		await md5Cache.set(createMd5CacheKey(targetPath, targetStat), actualMd5)
