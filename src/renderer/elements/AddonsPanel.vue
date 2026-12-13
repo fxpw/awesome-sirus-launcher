@@ -39,6 +39,7 @@ import {
 	summarizeClientLinks,
 	type AddonClientsDialogMode
 } from '@renderer/shared/addonClientLinks'
+import { sortAddons } from '@renderer/shared/addonSort'
 import { cleanIpcErrorMessage, getUserErrorMessage } from '@renderer/shared/errors'
 
 const props = defineProps<{
@@ -52,7 +53,6 @@ const emit = defineEmits<{
 	'open-settings': []
 }>()
 
-const nameCollator = new Intl.Collator('ru')
 const { t } = useLocale()
 
 const catalogAddons = ref<AddonSummary[]>([])
@@ -69,7 +69,7 @@ const notice = ref('')
 const error = ref('')
 const updateFailures = ref<AddonSummary[]>([])
 const lastUpdateCount = ref<number | undefined>()
-const sortKey = ref<'name' | 'status'>('name')
+const sortKey = ref<'name' | 'status'>('status')
 const sortDirection = ref<'asc' | 'desc'>('asc')
 const activeTooltip = ref<{
 	addonId: string
@@ -481,26 +481,17 @@ function createAddonTable(key: AddonCatalogSource, title: string) {
 		? sourceAddons.filter((addon) => addon.name.toLocaleLowerCase('ru').includes(query))
 		: sourceAddons
 
-	return { key, title, total: sourceAddons.length, addons: sortAddons(matches) }
+	const activeClientId = linksEnabled.value ? props.settings?.activeClientId : undefined
+	return {
+		key,
+		title,
+		total: sourceAddons.length,
+		addons: sortAddons(matches, sortKey.value, sortDirection.value, activeClientId)
+	}
 }
 
 function toggleTable(key: AddonCatalogSource): void {
 	if (!collapsedTables.value.delete(key)) collapsedTables.value.add(key)
-}
-
-function sortAddons(addons: AddonSummary[]): AddonSummary[] {
-	const direction = sortDirection.value === 'asc' ? 1 : -1
-
-	return [...addons].sort((left, right) => {
-		if (sortKey.value === 'status') {
-			const statusCompare =
-				compareStatusBuckets(left, right) * direction ||
-				nameCollator.compare(left.name, right.name) * direction
-			return statusCompare
-		}
-
-		return nameCollator.compare(left.name, right.name) * direction
-	})
 }
 
 async function ensureCatalogLoaded(): Promise<void> {
@@ -547,14 +538,6 @@ function getStatusTone(addon: AddonSummary): 'neutral' | 'ok' | 'warning' {
 	if (addon.status === 'installed' || addon.status === 'linked') return 'ok'
 	if (addon.status === 'manual-git' || addon.status === 'outdated') return 'warning'
 	return 'neutral'
-}
-
-function isInstalledStatus(addon: AddonSummary): boolean {
-	return addon.status !== 'not-installed'
-}
-
-function compareStatusBuckets(left: AddonSummary, right: AddonSummary): number {
-	return Number(isInstalledStatus(right)) - Number(isInstalledStatus(left))
 }
 
 function canDeleteAddon(addon: AddonSummary): boolean {
