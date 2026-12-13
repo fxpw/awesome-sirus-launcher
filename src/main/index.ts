@@ -12,7 +12,7 @@ import {
 	type SaveDialogOptions,
 	type WebContents
 } from 'electron'
-import { ipcChannels } from '@shared/contracts'
+import { ipcChannels, type ClientUpdateProgress } from '@shared/contracts'
 import akatsukiIcon from '../../build/icon.ico?asset'
 import innkIcon from '../../build/innk-icon.ico?asset'
 import { updateAccountConfigText } from '@core/accounts/configWtf'
@@ -64,6 +64,7 @@ import {
 	appUpdateCheckSchema,
 	appUpdateInstallResultSchema,
 	clientPatchDownloadAllResultSchema,
+	clientUpdateProgressSchema,
 	clientPatchDownloadResultSchema,
 	clientPatchFileInputSchema,
 	clientPatchManifestResultSchema,
@@ -247,6 +248,33 @@ function isPortableLaunch(): boolean {
 
 function sendProgress(channel: string, sender: WebContents, payload: unknown): void {
 	if (!sender.isDestroyed()) sender.send(channel, payload)
+}
+
+async function withClientProgress<T>(
+	sender: WebContents,
+	run: (emit: (event: ClientUpdateProgress) => void) => Promise<T>
+): Promise<T> {
+	const window = BrowserWindow.fromWebContents(sender)
+	try {
+		return await run((event) => {
+			sendProgress(
+				ipcChannels.progress.clientUpdate,
+				sender,
+				clientUpdateProgressSchema.parse(event)
+			)
+			if (!window || window.isDestroyed()) return
+			if ('downloadedBytes' in event && event.totalBytes > 0) {
+				window.setProgressBar(Math.min(1, event.downloadedBytes / event.totalBytes))
+			} else if (
+				event.phase === 'manifest' ||
+				(event.phase === 'finalizing' && event.current === 1)
+			) {
+				window.setProgressBar(2)
+			}
+		})
+	} finally {
+		if (window && !window.isDestroyed()) window.setProgressBar(-1)
+	}
 }
 
 async function pickOpenPath(
@@ -626,6 +654,13 @@ function registerIpcHandlers(): void {
 	)
 
 	registerIpcHandler(
+		ipcChannels.client.cancelUpdate,
+		voidInputSchema,
+		voidOutputSchema,
+		async () => clientPatchService.cancelUpdate()
+	)
+
+	registerIpcHandler(
 		ipcChannels.client.clearCheckCache,
 		voidInputSchema,
 		voidOutputSchema,
@@ -636,14 +671,18 @@ function registerIpcHandlers(): void {
 		ipcChannels.client.downloadFile,
 		clientPatchFileInputSchema,
 		clientPatchDownloadResultSchema,
-		async (input) => clientPatchService.downloadFile(input)
+		async (input, event) =>
+			withClientProgress(event.sender, (emit) => clientPatchService.downloadFile(input, emit))
 	)
 
 	registerIpcHandler(
 		ipcChannels.client.downloadMissing,
 		clientPatchSourceInputSchema,
 		clientPatchDownloadAllResultSchema,
-		async (input) => clientPatchService.downloadMissing(input)
+		async (input, event) =>
+			withClientProgress(event.sender, (emit) =>
+				clientPatchService.downloadMissing(input, emit)
+			)
 	)
 
 	registerIpcHandler(

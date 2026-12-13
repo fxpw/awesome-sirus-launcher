@@ -230,22 +230,22 @@ describe('ipc schemas', () => {
 			status: 'obsolete'
 		}
 
-		expect(
-			clientCheckResultSchema.parse({
-				checkedAt: '2026-06-14T10:20:30.000Z',
-				sourceUrl: 'https://s-patches.pro/api/client/patches',
-				availableSourceUrls: [...clientPatchSourceUrls],
-				patchListType: 'PTR',
-				total: 2,
-				ok: 1,
-				missing: 0,
-				outdated: 0,
-				obsolete: 1,
-				files: [file, obsoleteFile]
-			})
-		).toMatchObject({ total: 2, patchListType: 'PTR', files: [file, obsoleteFile] })
+		const check = clientCheckResultSchema.parse({
+			checkedAt: '2026-06-14T10:20:30.000Z',
+			sourceUrl: 'https://s-patches.pro/api/client/patches',
+			availableSourceUrls: [...clientPatchSourceUrls],
+			patchListType: 'PTR',
+			total: 2,
+			ok: 1,
+			missing: 0,
+			outdated: 0,
+			obsolete: 1,
+			files: [file, obsoleteFile]
+		})
+		expect(check).toMatchObject({ total: 2, patchListType: 'PTR', files: [file, obsoleteFile] })
 		expect(
 			clientPatchDownloadAllResultSchema.parse({
+				check,
 				downloadedAt: '2026-06-14T10:20:30.000Z',
 				total: 1,
 				files: [file],
@@ -254,6 +254,7 @@ describe('ipc schemas', () => {
 		).toMatchObject({ deletedFiles: ['Data/patch-0.mpq'] })
 		expect(() =>
 			clientPatchDownloadAllResultSchema.parse({
+				check,
 				downloadedAt: '2026-06-14T10:20:30.000Z',
 				total: 0,
 				files: []

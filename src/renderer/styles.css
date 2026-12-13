@@ -1791,6 +1791,74 @@ select.field option {
 	transition: width 180ms ease;
 }
 
+.client-update {
+	grid-template-columns: minmax(0, 1fr);
+	gap: 8px;
+	font-size: 13px;
+	font-variant-numeric: tabular-nums;
+	overflow-wrap: anywhere;
+}
+.client-update--compact {
+	padding: 0;
+	border: 0;
+	background: transparent;
+	gap: 6px;
+	flex: 1;
+}
+.client-update__title {
+	display: flex;
+	align-items: center;
+	gap: 7px;
+	min-width: 0;
+}
+.client-update__title svg {
+	flex: none;
+}
+.client-update__title strong {
+	font-size: 14px;
+	margin-right: auto;
+}
+.client-update__title span {
+	white-space: nowrap;
+	color: var(--ok);
+}
+.client-update__filename {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	color: var(--text-soft);
+}
+.client-update__summary {
+	color: var(--text-soft);
+}
+.client-update .operation-progress__stats {
+	flex-wrap: wrap;
+	gap: 4px 10px;
+}
+.client-update .tile-actions {
+	align-self: end;
+	padding-top: 4px;
+}
+.client-update__success {
+	color: var(--ok);
+}
+.client-update__error {
+	color: var(--error);
+}
+.client-update__file span {
+	background: var(--warning);
+}
+@media (prefers-reduced-motion: no-preference) {
+	.client-update__spinner {
+		animation: client-update-spin 1.2s linear infinite;
+	}
+}
+@keyframes client-update-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
 .client-files-table {
 	display: grid;
 	overflow: hidden;

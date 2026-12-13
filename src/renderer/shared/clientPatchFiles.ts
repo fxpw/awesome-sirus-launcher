@@ -10,7 +10,15 @@ import type {
 export interface ClientFileRow {
 	key: string
 	file: ClientPatchManifestFile | ClientPatchCheckFile
-	status: ClientPatchFileStatus | 'pending'
+	status:
+		| ClientPatchFileStatus
+		| 'pending'
+		| 'installed'
+		| 'failed'
+		| 'queued'
+		| 'downloading'
+		| 'verifying'
+		| 'installing'
 	size: number
 }
 

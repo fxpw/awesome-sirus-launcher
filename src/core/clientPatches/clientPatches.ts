@@ -234,7 +234,7 @@ function readString(record: Record<string, unknown>, key: string): string {
 
 function readNumber(record: Record<string, unknown>, key: string): number {
 	const value = record[key]
-	if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+	if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
 		throw new Error(`Manifest клиента содержит некорректное поле ${key}`)
 	}
 

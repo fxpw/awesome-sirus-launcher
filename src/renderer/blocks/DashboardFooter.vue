@@ -49,7 +49,11 @@ const { t } = useLocale()
 				}}
 			</BaseButton>
 		</div>
-		<div class="footerbar__status" :class="`footerbar__status--${statusTone}`">
+		<div
+			:title="statusText"
+			class="footerbar__status"
+			:class="`footerbar__status--${statusTone}`"
+		>
 			{{ statusText }}
 		</div>
 		<BaseButton

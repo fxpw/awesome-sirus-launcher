@@ -19,7 +19,12 @@ import {
 	applyLauncherSettingsPatch,
 	normalizeLauncherSettings
 } from '../src/core/settings/launcherSettings'
-import { clientPatchListSourceUrls, clientPatchSourceUrls } from '../src/shared/contracts'
+import { clientUpdateProgressSchema } from '../src/main/ipc/schemas'
+import {
+	clientPatchListSourceUrls,
+	type ClientUpdateProgress,
+	clientPatchSourceUrls
+} from '../src/shared/contracts'
 import {
 	createClientPatchService,
 	type ClientMd5Cache,
@@ -29,6 +34,13 @@ import { createFileClientMd5Cache } from '../src/main/clientPatches/clientMd5Cac
 import type { SettingsStore } from '../src/main/settings/fileSettingsStore'
 
 describe('client patches core', () => {
+	it('rejects invalid byte counts before starting a transfer', () => {
+		const patch = createManifestFile('a.mpq', '/Data/', 'A')
+		expect(() => normalizeClientPatchManifest({ patches: [{ ...patch, size: 0.5 }] })).toThrow(
+			/size/
+		)
+	})
+
 	it('normalizes Sirus patch manifest response', () => {
 		const manifest = normalizeClientPatchManifest({
 			patches: [
@@ -314,6 +326,113 @@ describe('client patch service', () => {
 		).rejects.toThrow('Источник перестал отдавать данные')
 		await expect(readFile(installedPath, 'utf8')).resolves.toBe('installed')
 		await expect(readdir(tempRoot)).resolves.toEqual([])
+	})
+
+	it('reports byte totals, verification and installation before checking the same manifest', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-update-'))
+		const events: ClientUpdateProgress[] = []
+		let manifests = 0
+		const service = createClientPatchService(
+			createMemorySettingsStore(root),
+			async () => {
+				manifests++
+				return {
+					patches: [
+						createManifestFile('a.mpq', '/Data/', 'A'),
+						createManifestFile('b.mpq', '/Data/', 'BBB')
+					]
+				}
+			},
+			hashTestFile,
+			async (url, path) => writeFile(path, url.endsWith('a.mpq') ? 'A' : 'BBB'),
+			() => root
+		)
+		const result = await service.downloadMissing(undefined, (e) =>
+			events.push(clientUpdateProgressSchema.parse(e))
+		)
+		expect(manifests).toBe(1)
+		expect(events.map((e) => e.phase)).toEqual([
+			'manifest',
+			'scanning',
+			'scanning',
+			'queue',
+			'downloading',
+			'verifying',
+			'installing',
+			'installed',
+			'downloading',
+			'verifying',
+			'installing',
+			'installed',
+			'finalizing',
+			'finalizing'
+		])
+		expect(events[8]).toMatchObject({
+			current: 2,
+			total: 2,
+			totalBytes: 4,
+			downloadedBytes: 1,
+			fileSize: 3,
+			fileBytes: 0
+		})
+		expect(events[9]).toMatchObject({ totalBytes: 4, downloadedBytes: 4, fileBytes: 3 })
+		expect(result.check.ok).toBe(2)
+	})
+
+	it('cancels the current transfer, keeps installed files and retries only outstanding files', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-stop-'))
+		const temp = join(root, 'tmp')
+		await mkdir(temp)
+		const seen: string[] = []
+		const service = createClientPatchService(
+			createMemorySettingsStore(root),
+			async () => ({
+				patches: ['a', 'b', 'c'].map((n) => createManifestFile(n + '.mpq', '/Data/', n))
+			}),
+			hashTestFile,
+			async (url, path, options) => {
+				const name = url.split('/').at(-1)!.split('.')[0]
+				seen.push(name)
+				await writeFile(path, name)
+				if (seen.length === 2) {
+					await expect(service.check()).rejects.toThrow()
+					await expect(service.downloadMissing()).rejects.toThrow()
+					await service.cancelUpdate()
+					expect(options?.signal?.aborted).toBe(true)
+					options?.signal?.throwIfAborted()
+				}
+			},
+			() => temp
+		)
+		const events: ClientUpdateProgress[] = []
+		await expect(service.downloadMissing(undefined, (e) => events.push(e))).rejects.toThrow(
+			/остановлено/
+		)
+		expect(events.at(-1)?.phase).toBe('cancelled')
+		expect(await readdir(temp)).toEqual([])
+		expect(await readdir(join(root, 'Data'))).toEqual(['a.mpq'])
+		expect((await service.downloadMissing()).check.ok).toBe(3)
+		expect(seen).toEqual(['a', 'b', 'b', 'c'])
+	})
+
+	it('stops during single-file verification without replacing the old client file', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-verify-stop-'))
+		await mkdir(join(root, 'Data'))
+		const installed = join(root, 'Data', 'a.mpq')
+		await writeFile(installed, 'old')
+		const service = createClientPatchService(
+			createMemorySettingsStore(root),
+			async () => ({ patches: [createManifestFile('a.mpq', '/Data/', 'new')] }),
+			hashTestFile,
+			async (_, path) => writeFile(path, 'new'),
+			() => root
+		)
+		await expect(
+			service.downloadFile({ fileName: 'a.mpq', relativePath: '/Data/' }, (e) => {
+				if (e.phase === 'verifying') void service.cancelUpdate()
+			})
+		).rejects.toThrow(/остановлено/)
+		expect(await readFile(installed, 'utf8')).toBe('old')
 	})
 
 	it('hashes client files one at a time before downloading missing ones', async () => {

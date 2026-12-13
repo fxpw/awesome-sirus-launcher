@@ -8,7 +8,6 @@ import type {
 	AppUpdateCheck,
 	ClientCheckResult,
 	ClientCheckProgress,
-	ClientPatchFileInput,
 	ClientPatchListType,
 	ClientPatchManifestResult,
 	FpsPatchStatus,
@@ -45,7 +44,8 @@ import WtfBackupPanel from '@renderer/elements/WtfBackupPanel.vue'
 import { launcherApi } from '@renderer/api/launcherApi'
 import { useLocale } from '@renderer/composables/useLocale'
 import { createAddonListKey } from '@renderer/shared/addonClientLinks'
-import { countClientProblems, createClientFileKey } from '@renderer/shared/clientPatchFiles'
+import { useClientUpdate } from '@renderer/composables/useClientUpdate'
+import { countClientProblems } from '@renderer/shared/clientPatchFiles'
 import {
 	getActiveClient,
 	getClientStateKey,
@@ -105,8 +105,6 @@ const clientChecking = ref(false)
 const clientCheckProgress = ref<ClientCheckProgress | null>(null)
 const clientManifestLoading = ref(false)
 const clientClearingCache = ref(false)
-const clientDownloadingKey = ref('')
-const clientDownloadingAll = ref(false)
 const addonChecking = ref(false)
 const addonsBusy = ref(false)
 const addonCheckResult = ref<AddonsListResult | null>(null)
@@ -131,6 +129,14 @@ let miningPollTimer: number | undefined
 let removeClientCheckProgressListener: (() => void) | undefined
 
 const { t } = useLocale()
+const { update, updating, updateLabel, runUpdate, stopUpdate, retryUpdate, dismissUpdate } =
+	useClientUpdate(
+		clientCheckResult,
+		selectedClientPatchSourceUrl,
+		clientCheckProgress,
+		error,
+		notice
+	)
 
 const latestBackup = computed(() => backups.value[0] ?? null)
 const effectiveWtfBackupPath = computed(() => resolveWtfBackupDisplayPath(settings.value))
@@ -144,7 +150,9 @@ const addonRemoteErrorCount = computed(
 	() => addonCheckResult.value?.addons.filter((addon) => Boolean(addon.error)).length ?? 0
 )
 const footerStatusTone = computed(() => {
-	if (error.value) return 'error'
+	if (error.value || update.value?.status === 'failed') return 'error'
+	if (updating.value) return 'neutral'
+	if (update.value?.status === 'cancelled') return 'warning'
 	if (clientProblemCount.value > 0) return 'warning'
 	if (addonRemoteErrorCount.value > 0) return 'warning'
 	if (addonUpdateCount.value > 0) return 'warning'
@@ -153,10 +161,7 @@ const footerStatusTone = computed(() => {
 })
 const footerStatusText = computed(() => {
 	if (error.value) return error.value
-	if (clientDownloadingAll.value) {
-		return t('footer.status.clientDownloadingAll', { count: clientProblemCount.value })
-	}
-	if (clientDownloadingKey.value) return t('footer.status.clientDownloadingOne')
+	if (updating.value) return updateLabel.value
 	if (clientChecking.value) return t('footer.status.clientChecking')
 	if (clientManifestLoading.value) return t('footer.status.clientManifest')
 	if (detectingClientId.value) return t('footer.status.detectingPatchType')
@@ -167,6 +172,7 @@ const footerStatusText = computed(() => {
 	if (gameLaunching.value) return t('footer.status.launchingGame')
 	if (wtfBackupCreating.value) return t('footer.status.wtfBackup')
 	if (notice.value) return notice.value
+	if (update.value) return updateLabel.value
 	if (addonCheckResult.value) {
 		if (addonRemoteErrorCount.value > 0) {
 			return t('footer.status.addonsPartial', {
@@ -198,8 +204,7 @@ const clientBusy = computed(
 	() =>
 		clientChecking.value ||
 		clientManifestLoading.value ||
-		clientDownloadingAll.value ||
-		Boolean(clientDownloadingKey.value) ||
+		updating.value ||
 		Boolean(detectingClientId.value) ||
 		clientSwitching.value ||
 		fpsPatchInstalling.value ||
@@ -304,6 +309,7 @@ async function applySettings(next: LauncherSettings): Promise<boolean> {
 }
 
 async function reloadClientState(): Promise<void> {
+	dismissUpdate()
 	clientPatchManifest.value = null
 	clientCheckResult.value = null
 	clientCheckProgress.value = null
@@ -620,6 +626,7 @@ async function deleteFpsPatch(): Promise<void> {
 }
 
 function launchGame(): Promise<void> {
+	if (updating.value) return Promise.resolve()
 	return runAction(
 		'game.launchError',
 		async () => {
@@ -635,6 +642,8 @@ function launchGame(): Promise<void> {
 }
 
 async function checkClient(): Promise<void> {
+	if (updating.value || clientChecking.value) return
+	dismissUpdate()
 	error.value = ''
 	notice.value = ''
 	clientChecking.value = true
@@ -668,6 +677,7 @@ async function checkClient(): Promise<void> {
 }
 
 function cancelClientCheck(): Promise<void> {
+	if (updating.value) return stopUpdate()
 	return runAction('clientCheck.stopError', async () => {
 		await launcherApi.client.cancelCheck()
 		notice.value = t('clientCheck.stopping')
@@ -686,6 +696,7 @@ function clearClientCheckCache(): Promise<void> {
 }
 
 function loadClientManifest(): Promise<void> {
+	dismissUpdate()
 	return runAction(
 		'clientCheck.loadError',
 		async () => {
@@ -697,49 +708,6 @@ function loadClientManifest(): Promise<void> {
 			notice.value = t('clientCheck.loaded')
 		},
 		clientManifestLoading
-	)
-}
-
-async function downloadClientFile(input: ClientPatchFileInput): Promise<void> {
-	clientDownloadingKey.value = createClientFileKey(input)
-	clientCheckProgress.value = null
-	await runAction('clientCheck.downloadError', async () => {
-		await launcherApi.client.downloadFile({
-			...input,
-			sourceUrl: selectedClientPatchSourceUrl.value
-		})
-		clientCheckResult.value = await launcherApi.client.check({
-			sourceUrl: selectedClientPatchSourceUrl.value
-		})
-		selectedClientPatchSourceUrl.value = clientCheckResult.value.sourceUrl
-		notice.value = t('clientCheck.downloadedFile')
-	})
-	clientDownloadingKey.value = ''
-}
-
-async function downloadMissingClientFiles(): Promise<void> {
-	const obsolete = clientCheckResult.value?.obsolete ?? 0
-	if (obsolete > 0 && !confirm(t('clientCheck.deleteObsoleteConfirm', { count: obsolete }))) {
-		return
-	}
-
-	await runAction(
-		'clientCheck.downloadError',
-		async () => {
-			clientCheckProgress.value = null
-			const result = await launcherApi.client.downloadMissing({
-				sourceUrl: selectedClientPatchSourceUrl.value
-			})
-			clientCheckResult.value = await launcherApi.client.check({
-				sourceUrl: selectedClientPatchSourceUrl.value
-			})
-			selectedClientPatchSourceUrl.value = clientCheckResult.value.sourceUrl
-			notice.value = t('clientCheck.downloadedAll', {
-				total: result.total,
-				deleted: result.deletedFiles.length
-			})
-		},
-		clientDownloadingAll
 	)
 }
 
@@ -806,6 +774,7 @@ async function runAddonCheck(): Promise<void> {
 }
 
 function selectClientPatchSource(sourceUrl: string): void {
+	dismissUpdate()
 	selectedClientPatchSourceUrl.value = sourceUrl
 	clientPatchManifest.value = null
 	clientCheckResult.value = null
@@ -920,7 +889,11 @@ async function refreshMiningState(): Promise<void> {
 						:installing-app-update="appUpdateInstalling"
 						:checking-addons="addonChecking"
 						:checking-client="clientChecking"
-						:updating-client="clientDownloadingAll || Boolean(clientDownloadingKey)"
+						:updating-client="updating"
+						:update="update"
+						@details="navigate('client')"
+						@dismiss="dismissUpdate"
+						@retry="retryUpdate"
 						:installing-fps-patch="fpsPatchInstalling"
 						:creating-backup="wtfBackupCreating"
 						:launching-game="gameLaunching"
@@ -934,7 +907,7 @@ async function refreshMiningState(): Promise<void> {
 						@open-addons="checkAddons"
 						@check-client="checkClient"
 						@cancel-client-check="cancelClientCheck"
-						@update-client="downloadMissingClientFiles"
+						@update-client="runUpdate()"
 						@create-backup="createWtfBackup"
 					/>
 
@@ -958,16 +931,20 @@ async function refreshMiningState(): Promise<void> {
 						:checking="clientChecking"
 						:loading-manifest="clientManifestLoading"
 						:clearing-cache="clientClearingCache"
-						:downloading-key="clientDownloadingKey"
-						:downloading-all="clientDownloadingAll"
+						:updating="updating"
+						:update="update"
+						@retry="retryUpdate"
+						@dismiss="dismissUpdate"
+						@launch-game="launchGame"
+						:can-launch="Boolean(wowValidation?.valid) && !gameLaunching"
 						:progress="clientCheckProgress"
 						@select-source="selectClientPatchSource"
 						@load="loadClientManifest"
 						@check="checkClient"
 						@cancel-check="cancelClientCheck"
 						@clear-cache="clearClientCheckCache"
-						@download-file="downloadClientFile"
-						@download-missing="downloadMissingClientFiles"
+						@download-file="runUpdate"
+						@download-missing="runUpdate()"
 					/>
 
 					<FpsPatchPanel
@@ -1067,12 +1044,10 @@ async function refreshMiningState(): Promise<void> {
 		</section>
 
 		<DashboardFooter
-			:checking-client="
-				clientChecking || clientDownloadingAll || Boolean(clientDownloadingKey)
-			"
+			:checking-client="clientChecking || updating"
 			:checking-addons="addonChecking"
 			:addon-update-count="addonUpdateCount"
-			:can-launch-game="Boolean(wowValidation?.valid)"
+			:can-launch-game="Boolean(wowValidation?.valid) && !updating"
 			:launching-game="gameLaunching"
 			:status-text="footerStatusText"
 			:status-tone="footerStatusTone"

@@ -321,12 +321,40 @@ export const clientPatchSourceInputSchema = z
 	.strict()
 	.optional()
 
+const updateFileSchema = clientPatchFileInputSchema.omit({ sourceUrl: true })
+const count = z.number().int().nonnegative()
+export const clientUpdateProgressSchema = z.discriminatedUnion('phase', [
+	z.object({ phase: z.enum(['manifest', 'cancelled']) }),
+	z.object({
+		phase: z.enum(['scanning', 'cleaning', 'finalizing']),
+		current: count,
+		total: count,
+		fileName: z.string()
+	}),
+	z.object({ phase: z.literal('queue'), files: z.array(updateFileSchema), totalBytes: count }),
+	z.object({
+		phase: z.enum(['downloading', 'verifying', 'installing']),
+		file: updateFileSchema,
+		current: count,
+		total: count,
+		fileBytes: count,
+		fileSize: count,
+		downloadedBytes: count,
+		totalBytes: count,
+		bytesPerSecond: count
+	}),
+	z.object({ phase: z.literal('installed'), file: clientPatchCheckFileSchema }),
+	z.object({ phase: z.literal('deleted'), file: updateFileSchema })
+])
+
 export const clientPatchDownloadResultSchema = z.object({
+	check: clientCheckResultSchema,
 	downloadedAt: z.string(),
 	file: clientPatchCheckFileSchema
 })
 
 export const clientPatchDownloadAllResultSchema = z.object({
+	check: clientCheckResultSchema,
 	downloadedAt: z.string(),
 	total: z.number(),
 	files: z.array(clientPatchCheckFileSchema),

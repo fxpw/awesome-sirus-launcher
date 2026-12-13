@@ -8,6 +8,13 @@ import type {
 	ClientPatchManifestResult,
 	WowClient
 } from '@shared/contracts'
+import ClientUpdatePanel from '@renderer/elements/ClientUpdatePanel.vue'
+import {
+	type ClientUpdateState,
+	updateRows,
+	percent,
+	formatBytes
+} from '@renderer/shared/clientUpdate'
 import BaseButton from '@renderer/components/BaseButton.vue'
 import BasePanel from '@renderer/components/BasePanel.vue'
 import StatusBadge from '@renderer/components/StatusBadge.vue'
@@ -26,11 +33,18 @@ const statusLabelKeys: Record<ClientFileRow['status'], MessageKey> = {
 	ok: 'clientCheck.status.ok',
 	missing: 'clientCheck.status.missing',
 	outdated: 'clientCheck.status.outdated',
-	obsolete: 'clientCheck.status.obsolete'
+	obsolete: 'clientCheck.status.obsolete',
+	installed: 'clientUpdate.installed',
+	failed: 'clientUpdate.fileError',
+	queued: 'clientUpdate.queued',
+	downloading: 'clientUpdate.downloading',
+	verifying: 'clientUpdate.hash',
+	installing: 'clientUpdate.installing'
 }
 
 const props = defineProps<{
 	client: WowClient | null
+	update: ClientUpdateState | null
 	manifest: ClientPatchManifestResult | null
 	result: ClientCheckResult | null
 	sourceUrls: readonly string[]
@@ -38,12 +52,15 @@ const props = defineProps<{
 	checking: boolean
 	loadingManifest: boolean
 	clearingCache: boolean
-	downloadingKey: string
-	downloadingAll: boolean
+	updating: boolean
+	canLaunch: boolean
 	progress: ClientCheckProgress | null
 }>()
 
 const emit = defineEmits<{
+	retry: []
+	dismiss: []
+	launchGame: []
 	selectSource: [sourceUrl: string]
 	load: []
 	check: []
@@ -53,19 +70,12 @@ const emit = defineEmits<{
 	downloadMissing: []
 }>()
 
-const sizeFormat = new Intl.NumberFormat(undefined, {
-	maximumFractionDigits: 2,
-	minimumFractionDigits: 2
-})
-const largeSizeFormat = new Intl.NumberFormat(undefined, {
-	maximumFractionDigits: 1,
-	minimumFractionDigits: 0
-})
-
 const { t } = useLocale()
 const sourceOpen = ref(false)
 
-const tableRows = computed(() => createClientFileRows(props.manifest, props.result))
+const tableRows = computed(() =>
+	updateRows(createClientFileRows(props.manifest, props.result), props.update)
+)
 const targetLabel = computed(() =>
 	props.client
 		? t('clientCheck.target', {
@@ -90,12 +100,7 @@ const canDownloadMissing = computed(() => problemCount.value > 0)
 const checkedCount = computed(() => countCheckedManifestFiles(props.result))
 const totalCount = computed(() => props.manifest?.total ?? checkedCount.value)
 const sourceDisabled = computed(
-	() =>
-		props.loadingManifest ||
-		props.checking ||
-		props.clearingCache ||
-		props.downloadingAll ||
-		Boolean(props.downloadingKey)
+	() => props.loadingManifest || props.checking || props.clearingCache || props.updating
 )
 const progressLabel = computed(() => {
 	if (!props.progress) return ''
@@ -114,17 +119,6 @@ const progressLabel = computed(() => {
 	})
 })
 
-function fileSize(size: number): string {
-	const megabytes = size / 1024 / 1024
-	if (megabytes >= 1024) return t('clientCheck.sizeGb', { size: formatSize(megabytes / 1024) })
-
-	return t('clientCheck.sizeMb', { size: formatSize(Math.max(megabytes, 0.01)) })
-}
-
-function formatSize(size: number): string {
-	return (size >= 10 ? largeSizeFormat : sizeFormat).format(size)
-}
-
 function toggleSourceMenu(): void {
 	if (sourceDisabled.value) return
 	sourceOpen.value = !sourceOpen.value
@@ -142,7 +136,7 @@ function closeSourceMenu(event: FocusEvent): void {
 
 <template>
 	<BasePanel>
-		<div class="panel-heading">
+		<div v-if="!updating" class="panel-heading">
 			<div>
 				<h3>{{ t('clientCheck.title') }}</h3>
 				<p>{{ t('clientCheck.description') }}</p>
@@ -176,12 +170,12 @@ function closeSourceMenu(event: FocusEvent): void {
 						</button>
 					</div>
 				</div>
-				<BaseButton variant="secondary" :disabled="loadingManifest" @click="$emit('load')">
+				<BaseButton variant="secondary" :disabled="sourceDisabled" @click="$emit('load')">
 					{{ loadingManifest ? t('clientCheck.loading') : t('clientCheck.load') }}
 				</BaseButton>
 				<BaseButton
 					:variant="checking ? 'danger' : 'primary'"
-					:disabled="!checking && !manifest"
+					:disabled="!checking && (!manifest || sourceDisabled)"
 					@click="checking ? $emit('cancelCheck') : $emit('check')"
 				>
 					{{ checking ? t('clientCheck.stop') : t('clientCheck.check') }}
@@ -197,23 +191,15 @@ function closeSourceMenu(event: FocusEvent): void {
 				</BaseButton>
 				<BaseButton
 					v-if="canDownloadMissing"
-					:disabled="
-						checking || loadingManifest || downloadingAll || Boolean(downloadingKey)
-					"
+					:disabled="sourceDisabled"
 					@click="$emit('downloadMissing')"
 				>
-					{{
-						downloadingAll
-							? t('clientCheck.downloadingAll')
-							: result?.obsolete
-								? t('clientCheck.fixAll')
-								: t('clientCheck.updateAll')
-					}}
+					{{ result?.obsolete ? t('clientCheck.fixAll') : t('clientCheck.updateAll') }}
 				</BaseButton>
 			</div>
 		</div>
 
-		<div class="client-check-summary">
+		<div v-if="!updating" class="client-check-summary">
 			<div class="client-check-summary__status">
 				<StatusBadge :tone="summaryTone">
 					{{
@@ -231,7 +217,17 @@ function closeSourceMenu(event: FocusEvent): void {
 			</div>
 		</div>
 
-		<div v-if="progress" class="operation-progress">
+		<span v-if="updating && targetLabel" class="tile-label">{{ targetLabel }}</span>
+		<ClientUpdatePanel
+			v-if="update"
+			:update="update"
+			:can-launch="canLaunch"
+			@launch="$emit('launchGame')"
+			@retry="$emit('retry')"
+			@dismiss="$emit('dismiss')"
+			@stop="$emit('cancelCheck')"
+		/>
+		<div v-else-if="progress" class="operation-progress">
 			<div class="operation-progress__meta">
 				<strong>{{ t('clientCheck.progress.title') }}</strong>
 				<span>{{ progressLabel }}</span>
@@ -257,22 +253,28 @@ function closeSourceMenu(event: FocusEvent): void {
 					<strong>{{ row.file.fileName }}</strong>
 					<span>{{ row.file.relativePath }}</span>
 				</div>
-				<span>{{ fileSize(row.size) }}</span>
+				<span>{{ formatBytes(row.size, t) }}</span>
 				<StatusBadge
 					:tone="
-						row.status === 'ok'
-							? 'ok'
-							: row.status === 'pending'
-								? undefined
-								: 'warning'
+						row.status === 'failed'
+							? 'error'
+							: row.status === 'ok' || row.status === 'installed'
+								? 'ok'
+								: row.status === 'pending' || row.status === 'queued'
+									? undefined
+									: 'warning'
 					"
 				>
 					{{ t(statusLabelKeys[row.status]) }}
+					<template
+						v-if="row.status === 'downloading' && update?.stage.phase === 'downloading'"
+						>{{ percent(update.stage.fileBytes, update.stage.fileSize) }}%</template
+					>
 				</StatusBadge>
 				<BaseButton
 					v-if="row.status !== 'obsolete'"
 					variant="secondary"
-					:disabled="downloadingKey === row.key || downloadingAll"
+					:disabled="sourceDisabled"
 					@click="
 						$emit('downloadFile', {
 							fileName: row.file.fileName,
@@ -280,11 +282,7 @@ function closeSourceMenu(event: FocusEvent): void {
 						})
 					"
 				>
-					{{
-						downloadingKey === row.key
-							? t('clientCheck.downloading')
-							: t('clientCheck.downloadFile')
-					}}
+					{{ t('clientCheck.downloadFile') }}
 				</BaseButton>
 			</div>
 		</div>
