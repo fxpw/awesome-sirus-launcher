@@ -4,9 +4,11 @@ import {
 	ArrowDown,
 	ArrowUp,
 	ArrowUpDown,
+	Check,
 	ChevronDown,
 	Download,
 	ExternalLink,
+	EyeOff,
 	FileDown,
 	FileUp,
 	Plus,
@@ -39,7 +41,8 @@ import {
 	summarizeClientLinks,
 	type AddonClientsDialogMode
 } from '@renderer/shared/addonClientLinks'
-import { sortAddons } from '@renderer/shared/addonSort'
+import { filterAddons, sortAddons } from '@renderer/shared/addonSort'
+import { readLocalStorageValue, writeLocalStorageValue } from '@renderer/shared/storage'
 import { cleanIpcErrorMessage, getUserErrorMessage } from '@renderer/shared/errors'
 
 const props = defineProps<{
@@ -86,6 +89,14 @@ const tableSearch = ref<Record<AddonCatalogSource, string>>({
 	custom: '',
 	local: ''
 })
+const installedOnlyKey = (key: AddonCatalogSource) => 'launcher.addons.installedOnly.' + key
+const installedOnly = ref(
+	new Set<AddonCatalogSource>(
+		(['sirus', 'community', 'custom'] as const).filter(
+			(key) => readLocalStorageValue(installedOnlyKey(key), ['on', 'off'], 'off') === 'on'
+		)
+	)
+)
 const collapsedTables = ref(new Set<AddonCatalogSource>())
 const addonProgress = ref<AddonProgress | null>(null)
 const clientsDialog = ref<{ addonId: string; mode: AddonClientsDialogMode } | null>(null)
@@ -476,18 +487,22 @@ function mergeAddonLists(
 
 function createAddonTable(key: AddonCatalogSource, title: string) {
 	const sourceAddons = addonsBySource.value[key]
-	const query = tableSearch.value[key].trim().toLocaleLowerCase('ru')
-	const matches = query
-		? sourceAddons.filter((addon) => addon.name.toLocaleLowerCase('ru').includes(query))
-		: sourceAddons
-
 	const activeClientId = linksEnabled.value ? props.settings?.activeClientId : undefined
+	const filtered = installedOnly.value.has(key)
+	const matches = filterAddons(sourceAddons, tableSearch.value[key], filtered, activeClientId)
 	return {
 		key,
 		title,
 		total: sourceAddons.length,
+		filtered,
 		addons: sortAddons(matches, sortKey.value, sortDirection.value, activeClientId)
 	}
+}
+
+function toggleInstalledOnly(key: AddonCatalogSource): void {
+	const filters = installedOnly.value
+	if (!filters.delete(key)) filters.add(key)
+	writeLocalStorageValue(installedOnlyKey(key), filters.has(key) ? 'on' : 'off')
 }
 
 function toggleTable(key: AddonCatalogSource): void {
@@ -810,16 +825,34 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 				>
 					<ChevronDown :size="16" class="addon-table-section__chevron" />
 					<h4 class="addon-table-section__title">{{ table.title }}</h4>
-					<StatusBadge tone="neutral">{{ table.total }}</StatusBadge>
+					<StatusBadge tone="neutral">{{
+						table.addons.length === table.total
+							? table.total
+							: table.addons.length + ' / ' + table.total
+					}}</StatusBadge>
 				</button>
-				<label class="addon-table-section__search">
-					<Search :size="15" aria-hidden="true" />
-					<TextField
-						v-model="tableSearch[table.key]"
-						:placeholder="t('addons.search.placeholder')"
-						:aria-label="`${table.title}: ${t('addons.search.placeholder')}`"
-					/>
-				</label>
+				<div class="addon-table-section__filters">
+					<BaseButton
+						v-if="table.key !== 'local'"
+						class="addon-table-section__installed"
+						:variant="table.filtered ? 'primary' : 'secondary'"
+						:aria-pressed="table.filtered"
+						:aria-label="table.title + ': ' + t('addons.hideUninstalled')"
+						@click="toggleInstalledOnly(table.key)"
+					>
+						<Check v-if="table.filtered" :size="15" aria-hidden="true" />
+						<EyeOff v-else :size="15" aria-hidden="true" />
+						{{ t('addons.hideUninstalled') }}
+					</BaseButton>
+					<label class="addon-table-section__search">
+						<Search :size="15" aria-hidden="true" />
+						<TextField
+							v-model="tableSearch[table.key]"
+							:placeholder="t('addons.search.placeholder')"
+							:aria-label="`${table.title}: ${t('addons.search.placeholder')}`"
+						/>
+					</label>
+				</div>
 			</div>
 			<div
 				v-if="!collapsedTables.has(table.key)"
@@ -872,7 +905,7 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 					<span class="addons-table__head-cell">{{ t('addons.table.action') }}</span>
 				</div>
 				<div v-if="table.addons.length === 0" class="addons-table__empty">
-					{{ t('addons.table.empty') }}
+					{{ t(table.total ? 'addons.table.noMatches' : 'addons.table.empty') }}
 				</div>
 				<div
 					v-for="addon in table.addons"

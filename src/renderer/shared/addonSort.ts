@@ -3,15 +3,34 @@ import { getClientLinkState } from './addonClientLinks'
 
 const nameCollator = new Intl.Collator('ru')
 
-function installPriority(addon: AddonSummary, activeClientId?: string): number {
-	if (activeClientId) {
-		const state = getClientLinkState(addon.clientLinks, activeClientId)
-		if (state === 'linked' || state === 'partial' || state === 'copy' || state === 'external') {
-			return 0
-		}
-	}
+function presentOnClient(addon: AddonSummary, activeClientId?: string): boolean {
+	if (!activeClientId) return false
+	const state = getClientLinkState(addon.clientLinks, activeClientId)
+	return state === 'linked' || state === 'partial' || state === 'copy' || state === 'external'
+}
 
+function installPriority(addon: AddonSummary, activeClientId?: string): number {
+	if (presentOnClient(addon, activeClientId)) return 0
 	return addon.status === 'not-installed' ? 2 : 1
+}
+
+export function filterAddons(
+	addons: AddonSummary[],
+	search: string,
+	installedOnly: boolean,
+	activeClientId?: string
+): AddonSummary[] {
+	const query = search.trim().toLocaleLowerCase('ru')
+	if (!query && !installedOnly) return addons
+	return addons.filter((addon) => {
+		if (
+			installedOnly &&
+			addon.status === 'not-installed' &&
+			!presentOnClient(addon, activeClientId)
+		)
+			return false
+		return !query || addon.name.toLocaleLowerCase('ru').includes(query)
+	})
 }
 
 export function sortAddons(

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { AddonClientLink, AddonStatus, AddonSummary } from '@shared/contracts'
-import { sortAddons } from '../src/renderer/shared/addonSort'
+import { filterAddons, sortAddons } from '../src/renderer/shared/addonSort'
 
 function addon(
 	name: string,
@@ -21,6 +21,50 @@ function addon(
 		linkedFolders: []
 	}
 }
+
+describe('addon visibility', () => {
+	it('hides only missing entries and keeps updates first', () => {
+		const rows = [
+			addon('A', 'not-installed'),
+			addon('D', 'manual-git'),
+			addon('B', 'unknown'),
+			addon('C', 'installed'),
+			addon('E', 'linked'),
+			addon('Z', 'outdated')
+		]
+		const visible = filterAddons(rows, '', true)
+		expect(sortAddons(visible, 'status', 'asc').map((row) => row.name)).toEqual([
+			'Z',
+			'B',
+			'C',
+			'D',
+			'E'
+		])
+		expect(filterAddons(rows, '', false)).toHaveLength(6)
+	})
+	it('combines the toggle with trimmed case-insensitive search and keeps the query when disabled', () => {
+		const rows = [
+			addon('Карты', 'not-installed'),
+			addon('Карта', 'installed'),
+			addon('Chat', 'installed')
+		]
+		expect(filterAddons(rows, ' каРт ', true)).toEqual([rows[1]])
+		expect(filterAddons(rows, ' каРт ', false)).toEqual(rows.slice(0, 2))
+		expect(filterAddons(rows, 'Карты', true)).toEqual([])
+	})
+	it('checks local copies and links in the selected client when the store is empty', () => {
+		const rows = (
+			['missing', 'broken', 'unavailable', 'copy', 'linked', 'partial', 'external'] as const
+		).map((state) => addon(state, 'not-installed', [{ clientId: 'main', state }]))
+		expect(filterAddons(rows, '', true, 'main').map((row) => row.name)).toEqual([
+			'copy',
+			'linked',
+			'partial',
+			'external'
+		])
+		expect(filterAddons(rows, '', true, 'ptr')).toEqual([])
+	})
+})
 
 describe('addon sorting', () => {
 	it('puts updates above all installed statuses and sorts each group by name', () => {
