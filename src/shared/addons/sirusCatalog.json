@@ -1,0 +1,389 @@
+[
+	{
+		"id": 1,
+		"name": "Bartender4",
+		"repository": "sirus-addons/Bartender4",
+		"category": 18,
+		"version": "10",
+		"folders": ["Bartender4"]
+	},
+	{
+		"id": 3,
+		"name": "TipTac",
+		"repository": "sirus-addons/TipTac",
+		"category": 21,
+		"version": "7",
+		"folders": ["TipTac", "TipTacItemRef", "TipTacOptions", "TipTacTalents"]
+	},
+	{
+		"id": 4,
+		"name": "MoveAnything",
+		"repository": "sirus-addons/MoveAnything",
+		"category": 17,
+		"version": "17",
+		"folders": ["MoveAnything"]
+	},
+	{
+		"id": 8,
+		"name": "RaidRoll",
+		"repository": "sirus-addons/RaidRoll",
+		"category": 14,
+		"version": "4",
+		"folders": ["RaidRoll", "RaidRoll_EPGP", "RaidRoll_LootTracker"]
+	},
+	{
+		"id": 9,
+		"name": "Recount",
+		"repository": "sirus-addons/Recount",
+		"category": 19,
+		"version": "4",
+		"folders": ["Recount"]
+	},
+	{
+		"id": 11,
+		"name": "Postal",
+		"repository": "sirus-addons/Postal",
+		"category": 12,
+		"version": "4",
+		"folders": ["Postal"]
+	},
+	{
+		"id": 13,
+		"name": "FishingBuddy",
+		"repository": "sirus-addons/FishingBuddy",
+		"category": 15,
+		"version": "4",
+		"folders": ["FishingBuddy"]
+	},
+	{
+		"id": 14,
+		"name": "BigAuras",
+		"repository": "sirus-addons/BigAuras",
+		"category": 4,
+		"version": "7",
+		"folders": ["BigAuras"]
+	},
+	{
+		"id": 15,
+		"name": "DiminishingReturns",
+		"repository": "sirus-addons/DiminishingReturns-Sirus",
+		"category": 5,
+		"version": "6",
+		"folders": ["DiminishingReturns", "DiminishingReturns_Config"]
+	},
+	{
+		"id": 17,
+		"name": "GnomishVendorShrinker",
+		"repository": "sirus-addons/GnomishVendorShrinker",
+		"category": 17,
+		"version": "5",
+		"folders": ["GnomishVendorShrinker"]
+	},
+	{
+		"id": 18,
+		"name": "Bagnon",
+		"repository": "sirus-addons/Bagnon",
+		"category": 9,
+		"version": "14",
+		"folders": [
+			"Bagnon",
+			"Bagnon_Config",
+			"Bagnon_Forever",
+			"Bagnon_GuildBank",
+			"Bagnon_Tooltips"
+		]
+	},
+	{
+		"id": 20,
+		"name": "OmniCC",
+		"repository": "sirus-addons/OmniCC",
+		"category": 18,
+		"version": "2",
+		"folders": ["OmniCC", "OmniCC_Config"]
+	},
+	{
+		"id": 21,
+		"name": "Clique",
+		"repository": "sirus-addons/Clique",
+		"category": 16,
+		"version": "6",
+		"folders": ["Clique"]
+	},
+	{
+		"id": 22,
+		"name": "MikScrollingBattleText",
+		"repository": "sirus-addons/MikScrollingBattleText",
+		"category": 19,
+		"version": "4",
+		"folders": ["MikScrollingBattleText", "MSBTOptions"]
+	},
+	{
+		"id": 23,
+		"name": "Quartz",
+		"repository": "sirus-addons/Quartz",
+		"category": 19,
+		"version": "3",
+		"folders": ["Quartz"]
+	},
+	{
+		"id": 24,
+		"name": "SellJunk",
+		"repository": "sirus-addons/SellJunk",
+		"category": 9,
+		"version": "6",
+		"folders": ["SellJunk"]
+	},
+	{
+		"id": 25,
+		"name": "Omen",
+		"repository": "sirus-addons/Omen",
+		"category": 14,
+		"version": "5",
+		"folders": ["Omen"]
+	},
+	{
+		"id": 26,
+		"name": "RecountHealAndGuessedAbsorbs",
+		"repository": "sirus-addons/RecountHealAndGuessedAbsorbs",
+		"category": 19,
+		"version": "3",
+		"folders": ["RecountHealAndGuessedAbsorbs"]
+	},
+	{
+		"id": 27,
+		"name": "RecountGuessedAbsorbs",
+		"repository": "sirus-addons/RecountGuessedAbsorbs",
+		"category": 19,
+		"version": "3",
+		"folders": ["RecountGuessedAbsorbs"]
+	},
+	{
+		"id": 28,
+		"name": "Auctionator",
+		"repository": "sirus-addons/Auctionator",
+		"category": 2,
+		"version": "12",
+		"folders": ["Auctionator"]
+	},
+	{
+		"id": 29,
+		"name": "Capping",
+		"repository": "sirus-addons/Capping",
+		"category": 4,
+		"version": "2",
+		"folders": ["Capping"]
+	},
+	{
+		"id": 30,
+		"name": "BadBoy_CCleaner",
+		"repository": "sirus-addons/BadBoy_CCleaner",
+		"category": 1,
+		"version": "2",
+		"folders": ["BadBoy_CCleaner"]
+	},
+	{
+		"id": 31,
+		"name": "BadBoy",
+		"repository": "sirus-addons/BadBoy",
+		"category": 1,
+		"version": "2",
+		"folders": ["BadBoy"]
+	},
+	{
+		"id": 32,
+		"name": "sArena",
+		"repository": "sirus-addons/sArena",
+		"category": 4,
+		"version": "7",
+		"folders": ["sArena"]
+	},
+	{
+		"id": 33,
+		"name": "ATT",
+		"repository": "sirus-addons/ATT",
+		"category": 5,
+		"version": "6",
+		"folders": ["ATT"]
+	},
+	{
+		"id": 34,
+		"name": "HealBot",
+		"repository": "sirus-addons/HealBot",
+		"category": 16,
+		"version": "8",
+		"folders": ["HealBot", "TitanHealBot"]
+	},
+	{
+		"id": 35,
+		"name": "BankStack",
+		"repository": "sirus-addons/BankStack",
+		"category": 9,
+		"version": "3",
+		"folders": ["BankStack"]
+	},
+	{
+		"id": 36,
+		"name": "ChatBar",
+		"repository": "sirus-addons/ChatBar",
+		"category": 1,
+		"version": "3",
+		"folders": ["ChatBar"]
+	},
+	{
+		"id": 39,
+		"name": "CustomEnhancedRaidFrames",
+		"repository": "sirus-addons/CustomEnhancedRaidFrames",
+		"category": 16,
+		"version": "9",
+		"folders": ["CustomEnhancedRaidFrames"]
+	},
+	{
+		"id": 40,
+		"name": "Mapster",
+		"repository": "sirus-addons/Mapster",
+		"category": 11,
+		"version": "6",
+		"folders": ["Mapster"]
+	},
+	{
+		"id": 41,
+		"name": "SexyMap",
+		"repository": "sirus-addons/SexyMap",
+		"category": 11,
+		"version": "2",
+		"folders": ["SexyMap"]
+	},
+	{
+		"id": 42,
+		"name": "TomTom",
+		"repository": "sirus-addons/TomTom",
+		"category": 11,
+		"version": "3",
+		"folders": ["TomTom"]
+	},
+	{
+		"id": 43,
+		"name": "SliceCommander",
+		"repository": "sirus-addons/SliceCommander",
+		"category": 20,
+		"version": "1",
+		"folders": ["SliceCommander"]
+	},
+	{
+		"id": 44,
+		"name": "Chatter",
+		"repository": "sirus-addons/Chatter",
+		"category": 1,
+		"version": "2",
+		"folders": ["Chatter"]
+	},
+	{
+		"id": 45,
+		"name": "Gatherer",
+		"repository": "sirus-addons/Gatherer",
+		"category": 15,
+		"version": "3",
+		"folders": ["Gatherer", "Gatherer_HUD"]
+	},
+	{
+		"id": 46,
+		"name": "Overachiever",
+		"repository": "sirus-addons/Overachiever",
+		"category": 17,
+		"version": "2",
+		"folders": ["Overachiever", "Overachiever_Tabs", "Overachiever_Trade"]
+	},
+	{
+		"id": 47,
+		"name": "EPGP",
+		"repository": "sirus-addons/EPGP",
+		"category": 14,
+		"version": "2",
+		"folders": ["EPGP", "EPGP_Lootmaster", "EPGP_Lootmaster_ML"]
+	},
+	{
+		"id": 49,
+		"name": "XPerl",
+		"repository": "sirus-addons/XPerl",
+		"category": 16,
+		"version": "3",
+		"folders": [
+			"XPerl",
+			"XPerl_ArcaneBar",
+			"XPerl_CustomHighlight",
+			"XPerl_Options",
+			"XPerl_Party",
+			"XPerl_PartyPet",
+			"XPerl_Player",
+			"XPerl_PlayerBuffs",
+			"XPerl_PlayerPet",
+			"XPerl_RaidAdmin",
+			"XPerl_RaidFrames",
+			"XPerl_RaidHelper",
+			"XPerl_RaidMonitor",
+			"XPerl_RaidPets",
+			"XPerl_Target",
+			"XPerl_TargetTarget",
+			"XPerl_Tutorial"
+		]
+	},
+	{
+		"id": 50,
+		"name": "Altoholic",
+		"repository": "sirus-addons/Altoholic",
+		"category": 9,
+		"version": "2",
+		"folders": [
+			"Altoholic",
+			"Altoholic_Achievements",
+			"DataStore",
+			"DataStore_Achievements",
+			"DataStore_Auctions",
+			"DataStore_Characters",
+			"DataStore_Containers",
+			"DataStore_Crafts",
+			"DataStore_Currencies",
+			"DataStore_Inventory",
+			"DataStore_Mails",
+			"DataStore_Pets",
+			"DataStore_Quests",
+			"DataStore_Reputations",
+			"DataStore_Skills",
+			"DataStore_Spells",
+			"DataStore_Stats",
+			"DataStore_Talents"
+		]
+	},
+	{
+		"id": 51,
+		"name": "ClassicUI",
+		"repository": "sirus-addons/ClassicUI",
+		"category": 18,
+		"version": "1",
+		"folders": ["ClassicUI"]
+	},
+	{
+		"id": 52,
+		"name": "InFlight",
+		"repository": "sirus-addons/InFlight",
+		"category": 11,
+		"version": "1",
+		"folders": ["InFlight", "InFlight_Load"]
+	},
+	{
+		"id": 53,
+		"name": "MinimapIconFix",
+		"repository": "sirus-addons/MinimapIconFix",
+		"category": 11,
+		"version": "1",
+		"folders": ["MinimapIconFix"]
+	},
+	{
+		"id": 54,
+		"name": "RaiderIO",
+		"repository": "sirus-addons/RaiderIO",
+		"category": 14,
+		"version": "1",
+		"folders": ["RaiderIO"]
+	}
+]

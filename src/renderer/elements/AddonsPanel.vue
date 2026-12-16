@@ -62,6 +62,9 @@ const catalogAddons = ref<AddonSummary[]>([])
 const checkedAddons = ref<AddonSummary[]>([])
 const running = ref(false)
 const loading = ref(false)
+const sirusFallback = ref(false)
+let refreshSequence = 0
+let infoTimer: number | undefined
 const checking = ref(false)
 const updatingAddonId = ref('')
 const deletingAddonId = ref('')
@@ -113,6 +116,24 @@ const linksEnabled = computed(() => props.settings?.addonLinksEnabled === true)
 const clients = computed(() => props.settings?.clients ?? [])
 const addonListKey = computed(() => createAddonListKey(props.settings))
 const addons = computed(() => mergeAddonLists(catalogAddons.value, checkedAddons.value))
+const incompatibility = computed(
+	() => addons.value.find((item) => item.compatibility)?.compatibility
+)
+const officialAlternative = computed(() =>
+	addons.value.find(
+		(item) =>
+			item.id === 'sirus:auctionator' && item.switchSource && item.status === 'not-installed'
+	)
+)
+function unsupported(addon: AddonSummary) {
+	const active = clients.value.find((x) => x.id === props.settings?.activeClientId)
+	return (
+		!linksEnabled.value &&
+		!!addon.patchListType &&
+		!!active?.patchListType &&
+		active.patchListType !== addon.patchListType
+	)
+}
 const dialogAddon = computed(() =>
 	addons.value.find((addon) => addon.id === clientsDialog.value?.addonId)
 )
@@ -172,11 +193,20 @@ const isBusy = computed(() => running.value || props.checkingExternal === true)
 
 watch(
 	() => props.addonResult,
-	(result) => {
-		if (!result) return
-		mergeCheckedAddons(result.addons)
-	},
-	{ immediate: true }
+	async (result) => {
+		if (!result || result === staleAddonResult) return
+		checkedAddons.value = result.addons
+		const seq = ++refreshSequence
+		const key = addonListKey.value
+		try {
+			const catalog = await launcherApi.addons.list()
+			if (seq !== refreshSequence || key !== addonListKey.value) return
+			catalogAddons.value = catalog.addons
+			sirusFallback.value = Boolean(catalog.sirusFallback)
+		} catch (err) {
+			error.value = getUserErrorMessage(err, t('addons.error'))
+		}
+	}
 )
 
 watch([addonListKey, running], ([key, busy]) => {
@@ -201,6 +231,8 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+	++refreshSequence
+	window.clearTimeout(infoTimer)
 	removeAddonProgressListener?.()
 	window.removeEventListener('resize', handleViewportChange)
 	document.removeEventListener('scroll', handleViewportChange, true)
@@ -211,6 +243,7 @@ async function loadAddons(): Promise<void> {
 	await run(async () => {
 		loading.value = true
 		const result = await launcherApi.addons.list()
+		sirusFallback.value = Boolean(result.sirusFallback)
 		catalogAddons.value = result.addons
 		if (props.addonResult && props.addonResult !== staleAddonResult) {
 			mergeCheckedAddons(props.addonResult.addons)
@@ -232,16 +265,30 @@ async function checkAddons(): Promise<void> {
 	})
 }
 
+function confirmSource(addon: AddonSummary): boolean {
+	return (
+		!addon.switchSource ||
+		confirm(
+			t('addons.switchConfirm', {
+				name: addon.name,
+				source: addon.source === 'sirus' ? 'Sirus' : 'InnK'
+			})
+		)
+	)
+}
+
 async function installAddon(addon: AddonSummary): Promise<void> {
 	if (linksEnabled.value && getClientsDialogMode(addon) === 'install') {
 		openClientsDialog(addon)
 		return
 	}
 
+	if (!confirmSource(addon)) return
 	await run(async () => {
 		updatingAddonId.value = addon.id
 		const result = await launcherApi.addons.install({
 			addonId: addon.id,
+			replaceSource: addon.switchSource,
 			clientIds: linksEnabled.value
 				? getConnectedClientIds(addon.clientLinks, clients.value)
 				: undefined
@@ -268,14 +315,20 @@ function closeClientsDialog(): void {
 
 async function applyAddonClients(clientIds: string[], replace: boolean): Promise<void> {
 	const dialog = clientsDialog.value
-	if (!dialog) return
+	if (!dialog || !dialogAddon.value) return
+	const target = dialogAddon.value
+	if (dialog.mode === 'install' && !confirmSource(target)) return
 
 	await run(async () => {
 		const addonId = dialog.addonId
 		updatingAddonId.value = addonId
 		linkSkips.value = []
 		if (dialog.mode === 'install') {
-			const installed = await launcherApi.addons.install({ addonId, clientIds })
+			const installed = await launcherApi.addons.install({
+				addonId,
+				clientIds,
+				replaceSource: target.switchSource
+			})
 			upsertCheckedAddon(installed.addon)
 			clientsDialog.value = { addonId, mode: 'manage' }
 			if (clientIds.some((clientId) => !installed.linkedClientIds.includes(clientId))) {
@@ -479,7 +532,15 @@ function mergeAddonLists(
 ): AddonSummary[] {
 	const merged = new Map(baseAddons.map((addon) => [addon.id, addon]))
 	for (const addon of overrideAddons) {
-		merged.set(addon.id, addon)
+		const current = merged.get(addon.id)
+		if (!current || current.switchSource || current.installedVersion !== addon.installedVersion)
+			continue
+		if (current.sirus) continue
+		merged.set(addon.id, {
+			...addon,
+			installedSirusRevision: current.installedSirusRevision,
+			compatibility: current.compatibility
+		})
 	}
 
 	return [...merged.values()]
@@ -517,6 +578,8 @@ async function ensureCatalogLoaded(): Promise<void> {
 }
 
 function getStatusLabel(addon: AddonSummary): string {
+	if (unsupported(addon)) return t('addons.dfOnly')
+	if (addon.switchSource && addon.status === 'not-installed') return t('addons.otherSource')
 	if (addon.error) return t('addons.status.checkFailed')
 	if (addon.source === 'local') return t('addons.status.local')
 	if (addon.status === 'installed') return t('addons.status.installed')
@@ -528,6 +591,12 @@ function getStatusLabel(addon: AddonSummary): string {
 }
 
 function getStatusReason(addon: AddonSummary): string {
+	if (unsupported(addon)) return t('addons.dfOnly')
+	if (addon.switchSource && addon.status === 'not-installed')
+		return t('addons.switchConfirm', {
+			name: addon.name,
+			source: addon.source === 'sirus' ? 'Sirus' : 'InnK'
+		})
 	if (addon.error) return cleanIpcErrorMessage(addon.error)
 	if (addon.source === 'local') return t('addons.reason.local', { path: addon.localPath ?? '' })
 	if (addon.status === 'linked') return t('addons.reason.linked')
@@ -596,6 +665,7 @@ function getRequiredNames(addon: AddonSummary): string {
 
 function getInstallActionLabel(addon: AddonSummary): string {
 	if (updatingAddonId.value === addon.id) return t('addons.installing')
+	if (addon.switchSource) return t('addons.switch')
 	if (addon.status === 'installed') return t('addons.reinstall')
 	return t('addons.install')
 }
@@ -637,6 +707,20 @@ async function showTooltip(addon: AddonSummary, event: MouseEvent): Promise<void
 		left: 0,
 		top: 0,
 		maxWidth: Math.max(280, window.innerWidth - 32)
+	}
+	window.clearTimeout(infoTimer)
+	if (addon.sirus) {
+		const stats =
+			addon.sirus.downloads != null
+				? t('addons.downloads', { count: addon.sirus.downloads })
+				: ''
+		activeTooltip.value.description = stats
+		infoTimer = window.setTimeout(async () => {
+			const text = await launcherApi.addons.info({ addonId: addon.id }).catch(() => '')
+			if (activeTooltip.value?.addonId !== addon.id) return
+			activeTooltip.value.description = [text, stats].filter(Boolean).join(' · ')
+			await positionTooltip()
+		}, 250)
 	}
 	await positionTooltip()
 }
@@ -688,6 +772,7 @@ function hideTooltip(addonId?: string): void {
 	if (addonId && activeTooltip.value?.addonId !== addonId) return
 	cancelAnimationFrame(tooltipFrame)
 	tooltipFrame = 0
+	window.clearTimeout(infoTimer)
 	activeTooltip.value = null
 }
 
@@ -746,6 +831,27 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 			</StatusBadge>
 		</div>
 
+		<p v-if="sirusFallback" class="notice" role="status">{{ t('addons.cached') }}</p>
+		<section v-if="incompatibility" class="addon-remote-warning" role="status">
+			<div class="addon-remote-warning__content">
+				<strong>{{ t('addons.compatTitle', { name: incompatibility.name }) }}</strong>
+				<p>
+					{{
+						t('addons.compatMessage', {
+							version: incompatibility.version ?? '—',
+							revision: incompatibility.revision ?? t('addons.compatMissing'),
+							latest: incompatibility.latestRevision
+						})
+					}}
+				</p>
+			</div>
+			<BaseButton
+				v-if="officialAlternative"
+				:disabled="isBusy"
+				@click="installAddon(officialAlternative)"
+				>{{ t('addons.chooseSirus') }}</BaseButton
+			>
+		</section>
 		<div v-if="addonProgress" class="operation-progress">
 			<div class="operation-progress__meta">
 				<strong>{{ t('addons.progress.title') }}</strong>
@@ -933,10 +1039,19 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 								: addon.category || addon.author || addon.description
 						}}</span>
 					</div>
-					<span class="addons-table__version"
-						>{{ addon.installedVersion || '-' }} /
-						{{ addon.remoteVersion || '-' }}</span
+					<span
+						class="addons-table__version"
+						:title="addon.sirus ? t('addons.revision') : undefined"
 					>
+						{{ addon.installedVersion || '-' }} / {{ addon.remoteVersion || '-' }}
+						<template v-if="addon.installedSirusRevision">
+							<br />
+							<small
+								>{{ t('addons.revision') }}
+								{{ addon.installedSirusRevision }}</small
+							>
+						</template>
+					</span>
 					<StatusBadge :tone="getStatusTone(addon)" :title="getStatusReason(addon)">
 						{{ getStatusLabel(addon) }}
 					</StatusBadge>
@@ -947,7 +1062,11 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 						:class="`addon-clients-button--${getClientsSummary(addon).tone}`"
 						:title="getClientsTitle(addon)"
 						:aria-label="getClientsTitle(addon)"
-						:disabled="isBusy || clients.length === 0"
+						:disabled="
+							isBusy ||
+							clients.length === 0 ||
+							(addon.switchSource && addon.status !== 'not-installed')
+						"
 						@click="openClientsDialog(addon)"
 					>
 						<span
@@ -977,7 +1096,10 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 						<BaseButton
 							v-if="addon.source !== 'local'"
 							:disabled="
-								addon.status === 'manual-git' || addon.status === 'linked' || isBusy
+								addon.status === 'manual-git' ||
+								addon.status === 'linked' ||
+								unsupported(addon) ||
+								isBusy
 							"
 							@click="installAddon(addon)"
 						>

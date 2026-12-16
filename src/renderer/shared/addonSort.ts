@@ -4,7 +4,7 @@ import { getClientLinkState } from './addonClientLinks'
 const nameCollator = new Intl.Collator('ru')
 
 function presentOnClient(addon: AddonSummary, activeClientId?: string): boolean {
-	if (!activeClientId) return false
+	if (!activeClientId || addon.switchSource) return false
 	const state = getClientLinkState(addon.clientLinks, activeClientId)
 	return state === 'linked' || state === 'partial' || state === 'copy' || state === 'external'
 }

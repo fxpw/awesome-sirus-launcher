@@ -64,6 +64,8 @@ export const ipcChannels = {
 	},
 	addons: {
 		list: 'addons:list',
+		info: 'addons:info',
+		compatibility: 'addons:compatibility',
 		check: 'addons:check',
 		install: 'addons:install',
 		delete: 'addons:delete',
@@ -474,7 +476,16 @@ export type AddonCatalogSource = 'community' | 'sirus' | 'custom' | 'local'
 export type AddonStatus =
 	'not-installed' | 'installed' | 'outdated' | 'manual-git' | 'linked' | 'unknown'
 
+export interface AddonCompatibilityWarning {
+	name: string
+	version?: string
+	revision?: string
+	latestRevision: string
+}
+
 export interface AddonCatalogEntry {
+	sirus?: { version: string; downloads?: number; updatedAt?: string }
+	patchListType?: string
 	id: string
 	source: AddonCatalogSource
 	name: string
@@ -504,6 +515,9 @@ export interface AddonClientLink {
 }
 
 export interface AddonSummary extends AddonCatalogEntry {
+	switchSource?: boolean
+	installedSirusRevision?: string
+	compatibility?: AddonCompatibilityWarning
 	status: AddonStatus
 	installedVersion?: string
 	remoteVersion?: string
@@ -516,6 +530,7 @@ export interface AddonSummary extends AddonCatalogEntry {
 }
 
 export interface AddonsListResult {
+	sirusFallback?: boolean
 	loadedAt: string
 	total: number
 	community: number
@@ -530,6 +545,7 @@ export interface AddonActionInput {
 }
 
 export interface AddonInstallInput {
+	replaceSource?: boolean
 	addonId: string
 	clientIds?: string[]
 }
@@ -697,6 +713,8 @@ export interface LauncherApi {
 	}
 	addons: {
 		list(): Promise<AddonsListResult>
+		info(input: AddonActionInput): Promise<string>
+		compatibility(): Promise<AddonCompatibilityWarning[]>
 		check(): Promise<AddonsListResult>
 		onProgress(listener: (progress: AddonProgress) => void): () => void
 		install(input: AddonInstallInput): Promise<AddonInstallResult>

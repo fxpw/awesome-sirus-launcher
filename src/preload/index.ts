@@ -111,6 +111,8 @@ const api: LauncherApi = {
 	},
 	addons: {
 		list: () => ipcRenderer.invoke(ipcChannels.addons.list),
+		info: (input: AddonActionInput) => ipcRenderer.invoke(ipcChannels.addons.info, input),
+		compatibility: () => ipcRenderer.invoke(ipcChannels.addons.compatibility),
 		check: () => ipcRenderer.invoke(ipcChannels.addons.check),
 		onProgress: (listener) => {
 			const wrapped = (_event: unknown, progress: unknown) => {

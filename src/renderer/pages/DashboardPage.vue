@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, type Ref } from 'vue'
 import type {
 	AccountListResult,
 	AddonsListResult,
+	AddonCompatibilityWarning,
 	AppInfo,
 	AppUpdateCheck,
 	ClientCheckResult,
@@ -22,6 +23,7 @@ import type {
 } from '@shared/contracts'
 import { targetsForClient, targetLabel } from '@shared/launchPlan'
 import { clientPatchSourceUrls } from '@shared/contracts'
+import BaseButton from '@renderer/components/BaseButton.vue'
 import AccountModal from '@renderer/elements/AccountModal.vue'
 import AddonLinksSettingsForm from '@renderer/elements/AddonLinksSettingsForm.vue'
 import AddonsPanel from '@renderer/elements/AddonsPanel.vue'
@@ -106,6 +108,12 @@ const clientCheckProgress = ref<ClientCheckProgress | null>(null)
 const clientManifestLoading = ref(false)
 const clientClearingCache = ref(false)
 const addonChecking = ref(false)
+const launchWarning = ref<{
+	item: AddonCompatibilityWarning
+	manual: boolean
+	clientId: string
+} | null>(null)
+let addonPollTimer: number | undefined
 const addonsBusy = ref(false)
 const addonCheckResult = ref<AddonsListResult | null>(null)
 const miningState = ref<MiningState | null>(null)
@@ -230,6 +238,10 @@ onMounted(async () => {
 			clientCheckProgress.value = progress
 		}
 	)
+	addonPollTimer = window.setInterval(() => {
+		if (!clientBusy.value && (wowValidation.value?.valid || activeSection.value === 'addons'))
+			void scanAndUpdateAddons()
+	}, 3600000)
 	miningPollTimer = window.setInterval(() => {
 		if (miningState.value?.status === 'running') void refreshMiningState()
 	}, 2500)
@@ -261,7 +273,7 @@ onMounted(async () => {
 			await validateWowPath()
 			if (wowValidation.value?.valid) {
 				if (settings.value?.checkClientBeforeLaunch) await checkClient()
-				await scanAddonsOnStartup()
+				await scanAndUpdateAddons()
 			}
 		}
 	} catch (err) {
@@ -272,6 +284,7 @@ onMounted(async () => {
 onUnmounted(() => {
 	removeClientCheckProgressListener?.()
 	if (miningPollTimer) window.clearInterval(miningPollTimer)
+	if (addonPollTimer) window.clearInterval(addonPollTimer)
 })
 
 async function runAction(
@@ -606,13 +619,32 @@ async function deleteFpsPatch(): Promise<void> {
 	)
 }
 
-function launchGame(manual = false): Promise<void> {
+function reviewAddonWarning(): void {
+	launchWarning.value = null
+	void checkAddons()
+}
+
+function continueLaunch(): void {
+	const pending = launchWarning.value
+	launchWarning.value = null
+	if (pending && pending.clientId === activeClient.value?.id)
+		void launchGame(pending.manual, true)
+}
+
+function launchGame(manual = false, reviewed = false): Promise<void> {
 	if (updating.value || gameLaunching.value || !activeClient.value) return Promise.resolve()
 	const clientId = activeClient.value.id
 	accountModalOpen.value = false
 	return runAction(
 		'game.launchError',
 		async () => {
+			if (!reviewed) {
+				const [item] = await launcherApi.addons.compatibility()
+				if (item) {
+					launchWarning.value = { item, manual, clientId }
+					return
+				}
+			}
 			if (miningState.value?.status === 'running') {
 				miningState.value = await launcherApi.mining.stop()
 			}
@@ -715,7 +747,7 @@ async function checkAddons(): Promise<void> {
 	await runAddonCheck()
 }
 
-async function scanAddonsOnStartup(): Promise<void> {
+async function scanAndUpdateAddons(): Promise<void> {
 	await runAddonCheck()
 	if (!settings.value?.autoUpdateAddons || addonUpdateCount.value === 0) return
 
@@ -1046,6 +1078,39 @@ async function refreshMiningState(): Promise<void> {
 			@check-addons="checkAddons"
 			@launch-game="launchGame()"
 		/>
+
+		<div v-if="launchWarning" class="modal-overlay">
+			<section
+				class="modal-shell"
+				role="alertdialog"
+				aria-modal="true"
+				aria-labelledby="addon-warning-title"
+			>
+				<div class="modal-heading">
+					<div>
+						<h3 id="addon-warning-title">
+							{{ t('addons.compatTitle', { name: launchWarning.item.name }) }}
+						</h3>
+						<p>
+							{{
+								t('addons.compatMessage', {
+									version: launchWarning.item.version ?? '—',
+									revision:
+										launchWarning.item.revision ?? t('addons.compatMissing'),
+									latest: launchWarning.item.latestRevision
+								})
+							}}
+						</p>
+					</div>
+				</div>
+				<div class="modal-actions">
+					<BaseButton variant="secondary" @click="continueLaunch">{{
+						t('addons.keepLaunch')
+					}}</BaseButton>
+					<BaseButton @click="reviewAddonWarning">{{ t('addons.review') }}</BaseButton>
+				</div>
+			</section>
+		</div>
 
 		<ClientPathModal v-if="shouldShowClientPathModal" :error="error" @add="addClient" />
 
