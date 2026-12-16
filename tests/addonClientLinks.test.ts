@@ -143,14 +143,14 @@ describe('addon client links', () => {
 					closeOnLaunch: true,
 					clients: settings.clients.map((client) => ({
 						...client,
-						name: 'renamed',
-						patchListType: 'LIVE'
+						name: 'renamed'
 					}))
 				})
 			)
 		).toBe(key)
 		const changed: Partial<LauncherSettings>[] = [
 			{ activeClientId: 'test' },
+			{ clients: settings.clients.map((client) => ({ ...client, patchListType: 'LIVE' })) },
 			{ addonLinksEnabled: false },
 			{ addonStorePath: 'E:\\Addons' },
 			{ addonSourcePaths: ['D:\\Repos'] },

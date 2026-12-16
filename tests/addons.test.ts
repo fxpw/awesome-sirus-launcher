@@ -11,6 +11,9 @@ import {
 	parseTocVersion
 } from '../src/core/addons/addons'
 import { createAddonService } from '../src/main/addons/addonService'
+import { parseSirusCatalog } from '../src/core/addons/sirusCatalog'
+import bundled from '../src/shared/addons/sirusCatalog.json'
+import { createSirusCatalogService } from '../src/main/addons/sirusCatalogService'
 import addonCatalog from '../src/shared/addons/addonCatalog.json'
 import type { AddonCatalogEntry } from '../src/shared/contracts'
 import type { SettingsStore } from '../src/main/settings/fileSettingsStore'
@@ -55,15 +58,10 @@ describe('addons core', () => {
 
 	it('keeps EPGP and EPGP_Auction folder ownership separated', () => {
 		const addons = (addonCatalog as { addons: AddonCatalogEntry[] }).addons
-		const epgp = addons.find((addon) => addon.id === 'community:epgp')
+		const epgp = parseSirusCatalog(bundled).find((addon) => addon.id === 'sirus:epgp')
 		const epgpAuction = addons.find((addon) => addon.id === 'community:epgp_auction')
 
-		expect(epgp?.folders).toEqual([
-			'EPGP',
-			'EPGP_Attendance',
-			'EPGP_Lootmaster',
-			'EPGP_Lootmaster_ML'
-		])
+		expect(epgp?.folders).toEqual(['EPGP', 'EPGP_Lootmaster', 'EPGP_Lootmaster_ML'])
 		expect(epgpAuction?.folders).toEqual(['EPGP_Auction'])
 	})
 
@@ -93,14 +91,13 @@ describe('addons core', () => {
 	it('defines correct remote toc paths for affected addons', () => {
 		const addons = (addonCatalog as { addons: AddonCatalogEntry[] }).addons
 		const ethnoProf = addons.find((addon) => addon.id === 'community:ethnoprof')
-		const att = addons.find((addon) => addon.id === 'sirus:att')
+		const att = parseSirusCatalog(bundled).find((addon) => addon.id === 'sirus:att')
 
 		expect(ethnoProf?.versionUrl).toBe(
 			'https://raw.githubusercontent.com/Minpromtorg/EthnoProf/master/EthnoProf.toc'
 		)
-		expect(att?.versionUrl).toBe(
-			'https://raw.githubusercontent.com/Qblolz/ATT/master/ATT/ATT.toc'
-		)
+		expect(att?.repo).toBe('sirus-addons/ATT')
+		expect(att?.versionUrl).toBeUndefined()
 	})
 
 	it('lists the Accidev ElvUI package and its available modules', () => {
@@ -132,15 +129,27 @@ describe('addons core', () => {
 			repo: 'Aeonoscul/AeonoPlates',
 			folders: ['AeonoPlates']
 		})
-		expect(nezvezdi).toMatchObject({
-			repo: 'L0uten/NezvezdiSirus',
-			branch: 'master'
+		expect(nezvezdi).toBeUndefined()
+		expect(addons.find((a) => a.id === 'community:dbm')?.repo).toBe('InnK-Addons/DBM_For_Sirus')
+		expect(addons.find((a) => a.name === 'WhisperMessenger')?.repo).toBe(
+			'AmonRay/WhisperMessenger-Sirus'
+		)
+		expect(addons.find((a) => a.name === 'Binder')?.archiveUrl).toContain(
+			'/InnK-Addons/Binder/releases/'
+		)
+		expect(addons.find((a) => a.name === 'LuwiFriends')).toMatchObject({
+			requires: ['community:innk-libs'],
+			patchListType: 'PTR'
 		})
+		expect(addons.some((a) => a.repo?.startsWith('L0uten/'))).toBe(false)
+		expect(
+			addons.filter((a) => bundled.some((row) => row.name === a.name)).map((a) => a.name)
+		).toEqual(['Auctionator'])
 		expect(weakAuras?.folders).not.toContain('WeakAurasSounds')
 	})
 
 	it('does not include catalog entries whose GitHub repositories are unavailable', () => {
-		const addons = (addonCatalog as { addons: AddonCatalogEntry[] }).addons
+		const addons = parseSirusCatalog(bundled)
 
 		expect(addons.find((addon) => addon.id === 'sirus:advancedwotlkcombatlog')).toBeUndefined()
 		expect(
@@ -1254,6 +1263,187 @@ describe('addon requirements', () => {
 		expect(updated.total).toBe(1)
 		expect(await isLinked(main, '!InnK-Libs')).toBe(true)
 		expect(await isLinked(test, '!InnK-Libs')).toBe(true)
+	})
+})
+
+describe('Sirus addon installations', () => {
+	async function prepare() {
+		const root = await mkdtemp(join(tmpdir(), 'asl-sirus-'))
+		const main = await createWowClient(root, 'main')
+		const rows = [
+			{ name: 'Auctionator', repository: 'sirus-addons/Auctionator', version: '13' },
+			{ name: 'NewAddon', repository: 'sirus-addons/NewAddon-Sirus', version: '9' }
+		]
+		const download = vi.fn(async (url: string, path: string) => writeFile(path, url))
+		const api = createSirusCatalogService(
+			() => root,
+			async () => rows,
+			download
+		)
+		const github = vi.fn(async (url: string, path: string) => writeFile(path, url))
+		const store = createMemorySettingsStore({
+			wowPath: main.path,
+			clients: [{ ...main, name: 'main', patchListType: 'LIVE' }],
+			activeClientId: main.id
+		})
+		const secrets = createMemorySecretStore()
+		const getToken = vi.spyOn(secrets, 'get')
+		const unpack = async (path: string, dir: string) => {
+			const url = await readFile(path, 'utf8')
+			const innk = url.includes('/InnK-Addons/')
+			for (const name of url.endsWith('NewAddon-Sirus')
+				? ['NewAddon', 'NewAddon_Options']
+				: ['Auctionator']) {
+				await mkdir(join(dir, name), { recursive: true })
+				const revision = name.startsWith('NewAddon') ? '10' : innk ? '12' : '13'
+				await writeFile(
+					join(dir, name, name + '.toc'),
+					'## Version: ' +
+						(innk ? '9.1.5' : '9.1.3') +
+						'\n## Author: ' +
+						(innk ? 'Accidev' : 'Other') +
+						'\n## Notes: |@Version: ' +
+						revision +
+						'@|'
+				)
+			}
+		}
+		const make = () =>
+			createAddonService(
+				() => root,
+				store,
+				secrets,
+				github,
+				unpack,
+				async () => '## Version: 9.1.5',
+				undefined,
+				api
+			)
+		return { main, download, github, getToken, make, service: make(), rows }
+	}
+	it('installs a previously unknown package via Sirus, keeps both folders after restart and never downgrades a newer ZIP', async () => {
+		const { service, make, download, github, getToken } = await prepare()
+		const result = await service.install({ addonId: 'sirus:newaddon' })
+		expect(result.installedFolders.sort()).toEqual(['NewAddon', 'NewAddon_Options'])
+		expect(download).toHaveBeenCalledWith(
+			'https://sirus.su/api/base/addons/download/NewAddon-Sirus',
+			expect.any(String)
+		)
+		const reopened = make()
+		expect((await reopened.check()).addons).toMatchObject([
+			{ installedVersion: '10', remoteVersion: '9', status: 'installed' }
+		])
+		expect((await reopened.updateAll()).total).toBe(0)
+		expect(github).not.toHaveBeenCalled()
+		expect(getToken).not.toHaveBeenCalled()
+		expect(
+			(await reopened.delete({ addonId: 'sirus:newaddon' })).deletedFolders.sort()
+		).toEqual(['NewAddon', 'NewAddon_Options'])
+	})
+	it('never switches between the two Auctionators during update all or a compatibility check', async () => {
+		const { service, main, download, github } = await prepare()
+		const innk = 'community:auctionator',
+			official = 'sirus:auctionator'
+		await service.install({ addonId: innk })
+		const toc = join(main.addonsPath, 'Auctionator', 'Auctionator.toc')
+		const before = await readFile(toc, 'utf8')
+		expect((await service.check()).addons).toMatchObject([
+			{
+				id: innk,
+				installedVersion: '9.1.5',
+				installedSirusRevision: '12',
+				remoteVersion: '9.1.5',
+				status: 'installed',
+				compatibility: { revision: '12', latestRevision: '13' }
+			}
+		])
+		expect(await service.compatibility()).toMatchObject([
+			{ name: 'Auctionator', latestRevision: '13' }
+		])
+		expect((await service.updateAll()).total).toBe(0)
+		expect(download).not.toHaveBeenCalled()
+		await expect(service.install({ addonId: official })).rejects.toThrow('Подтвердите')
+		await expect(service.delete({ addonId: official })).rejects.toThrow('сборку')
+		expect(await readFile(toc, 'utf8')).toBe(before)
+		await service.install({ addonId: official, replaceSource: true })
+		expect((await service.list()).addons.find((x) => x.id === innk)).toMatchObject({
+			status: 'not-installed',
+			switchSource: true,
+			remoteVersion: '9.1.5'
+		})
+		expect(await service.compatibility()).toEqual([])
+		expect((await service.check()).addons).toMatchObject([
+			{ id: official, installedVersion: '13', remoteVersion: '13', status: 'installed' }
+		])
+		expect((await service.updateAll()).total).toBe(0)
+		await expect(service.install({ addonId: innk })).rejects.toThrow('Подтвердите')
+		expect(github).toHaveBeenCalledTimes(1)
+		await service.install({ addonId: innk, replaceSource: true })
+		expect(await readFile(toc, 'utf8')).toBe(before)
+	})
+	it('refuses downgrading an official Auctionator and leaves an unknown installation untouched', async () => {
+		const { service, main, download } = await prepare()
+		const folder = join(main.addonsPath, 'Auctionator')
+		const file = join(folder, 'Auctionator.toc')
+		await mkdir(folder)
+		const actual = '## Notes: |@Version: 14@|'
+		await writeFile(file, actual)
+		await expect(service.install({ addonId: 'sirus:auctionator' })).rejects.toThrow(
+			'устаревшую'
+		)
+		expect(await readFile(file, 'utf8')).toBe(actual)
+		await mkdir(join(main.addonsPath, 'NewAddon'))
+		expect((await service.updateAll()).total).toBe(0)
+		await expect(service.install({ addonId: 'sirus:newaddon' })).rejects.toThrow('Подтвердите')
+		expect(download).toHaveBeenCalledTimes(1)
+	})
+	it('checks missing compatibility metadata before launch without changing the user TOC', async () => {
+		const { service, main, download } = await prepare()
+		await createAddonDir(join(main.addonsPath, 'Auctionator'), 'Auctionator', '9.1.5')
+		const toc = join(main.addonsPath, 'Auctionator', 'Auctionator.toc')
+		const content = '## Author: Accidev\n## Version: 9.1.5'
+		await writeFile(toc, content)
+		expect(await service.compatibility()).toMatchObject([
+			{ name: 'Auctionator', revision: undefined }
+		])
+		expect((await service.updateAll()).total).toBe(0)
+		expect(download).not.toHaveBeenCalled()
+		expect(await readFile(toc, 'utf8')).toBe(content)
+	})
+	it('warns only when the selected client actually loads the InnK build through its junction', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'asl-launch-'))
+		const main = await createWowClient(root, 'main')
+		const test = await createWowClient(root, 'test')
+		const settings = createMemorySettingsStore(createJunctionSettings(root, [main, test]))
+		const store = join(root, 'store', 'Auctionator')
+		const source = '## Version: 9.1.5\n## Author: Accidev\n## Notes: |@Version: 5@|'
+		await mkdir(store, { recursive: true })
+		await writeFile(join(store, 'Auctionator.toc'), source)
+		await symlink(store, join(test.addonsPath, 'Auctionator'), 'junction')
+		const service = createAddonService(
+			() => root,
+			settings,
+			createMemorySecretStore(),
+			vi.fn(),
+			vi.fn()
+		)
+		expect(await service.compatibility()).toEqual([])
+		await settings.update((state) => ({
+			...state,
+			wowPath: test.path,
+			activeClientId: test.id
+		}))
+		expect(await service.compatibility()).toMatchObject([
+			{ name: 'Auctionator', revision: '5' }
+		])
+		expect(await readToc(store, 'Auctionator')).toBe(source)
+	})
+	it('does not install a DF-only addon on a Legacy client', async () => {
+		const { service, github } = await prepare()
+		await expect(service.install({ addonId: 'community:luwifriends' })).rejects.toThrow(
+			'Dragonflight'
+		)
+		expect(github).not.toHaveBeenCalled()
 	})
 })
 

@@ -3,6 +3,23 @@ import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/pr
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import addonCatalog from '@shared/addons/addonCatalog.json'
+import bundled from '@shared/addons/sirusCatalog.json'
+import {
+	auctionatorWarning,
+	innkAuctionatorId,
+	officialAuctionatorId,
+	isInnKAuctionator,
+	mergeCatalog,
+	parseSirusCatalog,
+	parseSirusRevision
+} from '@core/addons/sirusCatalog'
+import type { SirusCatalogService } from './sirusCatalogService'
+import {
+	getSirusPackages,
+	readPrimaryToc,
+	replacePackage,
+	validateSirusPackage
+} from './sirusPackages'
 import type {
 	AddCustomAddonInput,
 	AddonActionInput,
@@ -60,7 +77,7 @@ import type { SettingsStore } from '@main/settings/fileSettingsStore'
 import type { SecretStore } from '@main/secrets/memorySecretStore'
 
 type DownloadFile = (url: string, targetPath: string, options?: { token?: string }) => Promise<void>
-type FetchText = (url: string, options?: { token?: string }) => Promise<string>
+type FetchText = (url: string, options?: { token?: string; timeoutMs?: number }) => Promise<string>
 type UnzipToDirectory = (archivePath: string, targetDir: string) => Promise<void>
 type TrashItem = (path: string) => Promise<void>
 
@@ -71,6 +88,8 @@ interface AddonCatalogFile {
 type AddonProgressHandler = (progress: AddonProgress) => void
 
 interface AddonOperation {
+	sirusFallback: boolean
+	saveFolders: Awaited<ReturnType<typeof getSirusPackages>>
 	settings: LauncherSettings
 	entries: AddonCatalogEntry[]
 	ready: Set<string>
@@ -101,20 +120,44 @@ export function createAddonService(
 	downloadFile: DownloadFile,
 	unzipToDirectory: UnzipToDirectory,
 	fetchText: FetchText = defaultFetchText,
-	trashItem: TrashItem = rejectTrashItem
+	trashItem: TrashItem = rejectTrashItem,
+	sirus?: SirusCatalogService
 ) {
 	const getCustomAddonsPath = () => join(getUserDataPath(), 'custom-addons.json')
 
-	async function startOperation(): Promise<AddonOperation> {
+	let innkPreview: { until: number; version: Promise<string | undefined> } | undefined
+
+	function previewInnKVersion(url: string) {
+		if (!innkPreview || innkPreview.until <= Date.now()) {
+			innkPreview = {
+				until: Date.now() + 60000,
+				version: fetchText(url, { timeoutMs: 2500 })
+					.then(parseTocVersion)
+					.catch(() => undefined)
+			}
+		}
+		return innkPreview.version
+	}
+
+	async function startOperation(refresh = false): Promise<AddonOperation> {
 		const settings = await settingsStore.get()
+		const catalog = (await sirus?.get(refresh)) ?? {
+			entries: parseSirusCatalog(bundled),
+			fallback: true
+		}
+		const official = catalog.entries.map((x) => ({ ...x }))
+		const root = getStorePath(settings) || getWowPaths(settings.wowPath).addonsPath
+		const saveFolders = await getSirusPackages(getUserDataPath(), root, official)
 		const entries = [
-			...((addonCatalog as AddonCatalogFile).addons ?? []),
+			...mergeCatalog((addonCatalog as AddonCatalogFile).addons, official),
 			...(await readCustomAddons())
 		]
 		let token: Promise<string | undefined> | undefined
 		return {
 			settings,
 			entries,
+			sirusFallback: catalog.fallback,
+			saveFolders,
 			ready: new Set(),
 			getToken: () => (token ??= secretStore.get('github-token'))
 		}
@@ -125,7 +168,7 @@ export function createAddonService(
 		installedOnly = false,
 		operation?: AddonOperation
 	): Promise<AddonsListResult> {
-		const current = operation ?? (await startOperation())
+		const current = operation ?? (await startOperation(checkRemote))
 		const view = await readAddonView(current.settings)
 		const entries = installedOnly
 			? await filterInstalledCatalogEntries(
@@ -135,14 +178,21 @@ export function createAddonService(
 			: current.entries
 		const local =
 			view.storePath && !installedOnly ? await loadLocalAddons(current.settings, view) : []
-		const addons = await Promise.all([
+		const summaries = await Promise.all([
 			...entries.map((entry) => summarizeAddon(entry, current, view, checkRemote)),
 			...local.map((addon) => summarizeLocalAddon(addon, view))
 		])
+		const addons = installedOnly ? summaries.filter((x) => !x.switchSource) : summaries
 		const counts = countSources(addons)
+		if (sirus && !installedOnly) {
+			const innk = addons.find((x) => x.id === innkAuctionatorId)
+			if (innk?.versionUrl && innk.switchSource)
+				innk.remoteVersion = await previewInnKVersion(innk.versionUrl)
+		}
 
 		return {
 			loadedAt: new Date().toISOString(),
+			sirusFallback: current.sirusFallback,
 			total: addons.length,
 			...counts,
 			addons
@@ -202,7 +252,16 @@ export function createAddonService(
 			? selectInstallClients(current.settings, input.clientIds)
 			: []
 
+		ensureSupportedClients(
+			entry,
+			view.storePath
+				? linkClients
+				: current.settings.clients.filter((x) => x.id === current.settings.activeClientId)
+		)
 		const existing = await summarizeAddon(entry, current, view, false)
+		if (existing.error) throw new Error(existing.error)
+		if (existing.switchSource && !input.replaceSource)
+			throw new Error('Подтвердите смену источника аддона')
 		if (existing.status === 'manual-git') {
 			throw new Error('Аддон установлен из git и пропущен автообновлением')
 		}
@@ -228,15 +287,24 @@ export function createAddonService(
 		)
 
 		const tempRoot = await mkdtemp(join(tmpdir(), 'sirus-addon-'))
-		const archivePath = join(tempRoot, `${entry.name}.zip`)
+		const archivePath = join(
+			tempRoot,
+			isSafeAddonFolderName(entry.name) ? `${entry.name}.zip` : 'addon.zip'
+		)
 		const unpackPath = join(tempRoot, 'unpacked')
 
 		try {
-			const token = await current.getToken()
 			reportAddonProgress(onProgress, progressState, entry, 'preparing')
-			const zipUrl = await buildInstallArchiveUrl(entry, entry.repo, token)
-			reportAddonProgress(onProgress, progressState, entry, 'downloading')
-			await downloadFile(zipUrl, archivePath, { token })
+			if (entry.sirus) {
+				if (!sirus) throw new Error('Загрузка Sirus недоступна')
+				reportAddonProgress(onProgress, progressState, entry, 'downloading')
+				await sirus.download(entry.repo, archivePath)
+			} else {
+				const token = await current.getToken()
+				const zipUrl = await buildInstallArchiveUrl(entry, entry.repo, token)
+				reportAddonProgress(onProgress, progressState, entry, 'downloading')
+				await downloadFile(zipUrl, archivePath, { token })
+			}
 			reportAddonProgress(onProgress, progressState, entry, 'extracting')
 			await unzipToDirectory(archivePath, unpackPath)
 
@@ -245,20 +313,38 @@ export function createAddonService(
 			const skippedGitFolders: string[] = []
 			reportAddonProgress(onProgress, progressState, entry, 'installing')
 
-			for (const addonDir of addonDirs) {
-				const folderName = await resolveInstallFolderName(addonDir, entry)
-				if (!folderName || !isSafeAddonFolderName(folderName)) continue
+			if (entry.sirus || entry.id === innkAuctionatorId) {
+				const folders = entry.sirus
+					? await validateSirusPackage(entry, addonDirs, targetRoot, current.entries)
+					: ['Auctionator']
+				if (
+					entry.id === innkAuctionatorId &&
+					(addonDirs.length !== 1 ||
+						!isInnKAuctionator(
+							await readFile(join(addonDirs[0], 'Auctionator.toc'), 'utf8')
+						))
+				)
+					throw new Error('Не удалось подтвердить сборку Auctionator от InnK')
+				await replacePackage(targetRoot, addonDirs, folders, async () => {
+					if (entry.sirus) await current.saveFolders(entry, folders)
+				})
+				installedFolders.push(...folders)
+			} else {
+				for (const addonDir of addonDirs) {
+					const folderName = await resolveInstallFolderName(addonDir, entry)
+					if (!folderName || !isSafeAddonFolderName(folderName)) continue
 
-				const targetPath = join(targetRoot, folderName)
-				if ((await isFolderLink(targetPath)) || hasGitFolder(targetPath)) {
-					skippedGitFolders.push(folderName)
-					continue
+					const targetPath = join(targetRoot, folderName)
+					if ((await isFolderLink(targetPath)) || hasGitFolder(targetPath)) {
+						skippedGitFolders.push(folderName)
+						continue
+					}
+
+					await rm(targetPath, { recursive: true, force: true })
+					await mkdir(targetRoot, { recursive: true })
+					await cp(addonDir, targetPath, { recursive: true })
+					installedFolders.push(folderName)
 				}
-
-				await rm(targetPath, { recursive: true, force: true })
-				await mkdir(targetRoot, { recursive: true })
-				await cp(addonDir, targetPath, { recursive: true })
-				installedFolders.push(folderName)
 			}
 
 			if (installedFolders.length === 0 && skippedGitFolders.length === 0) {
@@ -353,6 +439,8 @@ export function createAddonService(
 
 		const view = await readAddonView(operation.settings)
 		const addonsRoot = view.storePath || requireWowAddonsPath(operation.settings)
+		const summary = await summarizeAddon(entry, operation, view, false)
+		if (summary.switchSource) throw new Error('Выберите установленную сборку аддона')
 		const folders = getAddonFolderNames(entry)
 		const linkedFolders = await Promise.all(
 			folders.map((folder) => isFolderLink(join(addonsRoot, folder)))
@@ -404,6 +492,12 @@ export function createAddonService(
 		const entry = local?.entry ?? operation.entries.find((addon) => addon.id === input.addonId)
 		if (!entry) throw new Error('Аддон не найден в каталоге')
 
+		ensureSupportedClients(
+			entry,
+			settings.clients.filter((x) => desiredIds.has(x.id))
+		)
+		if (!local && (await summarizeAddon(entry, operation, view, false)).switchSource)
+			throw new Error('Выберите установленную сборку аддона')
 		const targets = local
 			? local.entry.folders.map((folder, index) => ({ folder, target: local.dirs[index] }))
 			: getStoreLinkTargets(entry, view.storePath)
@@ -499,7 +593,7 @@ export function createAddonService(
 	}
 
 	async function updateAll(onProgress?: AddonProgressHandler): Promise<AddonsUpdateAllResult> {
-		const operation = await startOperation()
+		const operation = await startOperation(true)
 		const checked = await list(true, true, operation)
 		const requiredIds = new Set(checked.addons.flatMap((addon) => addon.requires ?? []))
 		const candidates = checked.addons
@@ -641,18 +735,48 @@ export function createAddonService(
 			view
 		)
 		let installedVersion: string | undefined
-		let remoteVersion: string | undefined
+		let remoteVersion = entry.sirus?.version
 		let error: string | undefined
-
+		let switchSource = false
+		let installedSirusRevision: string | undefined
+		let compatibility: AddonSummary['compatibility']
 		try {
-			if (addonsRoot) {
-				installedVersion = await readConfiguredInstalledAddonVersion(
-					addonsRoot,
-					entry,
-					installedFolders
-				)
+			if (addonsRoot && installedFolders.length) {
+				if (entry.sirus || entry.id === innkAuctionatorId) {
+					const toc = await readPrimaryToc(addonsRoot, entry.name)
+					const revision = parseSirusRevision(toc)
+					const innk = entry.id === innkAuctionatorId
+					const auction = innk || entry.id === officialAuctionatorId
+					if (auction) {
+						const fromInnK = isInnKAuctionator(toc)
+						switchSource = fromInnK !== innk || (!fromInnK && !revision)
+						if (innk && !switchSource) {
+							installedSirusRevision = revision
+							compatibility = auctionatorWarning(
+								toc,
+								operation.entries.find((x) => x.id === officialAuctionatorId)?.sirus
+									?.version
+							)
+						}
+					} else if (!revision) switchSource = true
+					if (!switchSource) installedVersion = innk ? parseTocVersion(toc) : revision
+				} else {
+					installedVersion = await readConfiguredInstalledAddonVersion(
+						addonsRoot,
+						entry,
+						installedFolders
+					)
+				}
 			}
-			if (checkRemote && entry.versionUrl) {
+			if (entry.patchListType) {
+				const type = entry.patchListType
+				for (const link of links.clientLinks) {
+					const client = operation.settings.clients.find((x) => x.id === link.clientId)
+					if (client?.patchListType && client.patchListType !== type)
+						link.state = 'unavailable'
+				}
+			}
+			if (checkRemote && !switchSource && entry.versionUrl) {
 				remoteVersion = parseTocVersion(
 					await fetchText(entry.versionUrl, { token: await operation.getToken() })
 				)
@@ -663,14 +787,22 @@ export function createAddonService(
 
 		return {
 			...entry,
-			status: getStatus({
-				installedFolders,
-				missingFolders,
-				gitFolders,
-				linked: !view.storePath && links.linkedFolders.length > 0,
-				installedVersion,
-				remoteVersion
-			}),
+			switchSource,
+			installedSirusRevision,
+			compatibility,
+			status:
+				switchSource &&
+				!gitFolders.length &&
+				(view.storePath || !links.linkedFolders.length)
+					? 'not-installed'
+					: getStatus({
+							installedFolders,
+							missingFolders,
+							gitFolders,
+							linked: !view.storePath && links.linkedFolders.length > 0,
+							installedVersion,
+							remoteVersion
+						}),
 			installedVersion,
 			remoteVersion,
 			installedFolders,
@@ -687,7 +819,9 @@ export function createAddonService(
 
 		return data.flatMap((entry) => {
 			const parsed = addonCatalogEntrySchema.safeParse(entry)
-			return parsed.success && parsed.data.source !== 'local' ? [parsed.data] : []
+			return parsed.success && parsed.data.source === 'custom'
+				? [{ ...parsed.data, sirus: undefined }]
+				: []
 		})
 	}
 
@@ -696,6 +830,22 @@ export function createAddonService(
 	}
 
 	return {
+		info: async (input: AddonActionInput) => sirus?.info(input.addonId) ?? '',
+		compatibility: async () => {
+			const settings = await settingsStore.get()
+			if (!settings.wowPath) return []
+			const toc = await readPrimaryToc(
+				getWowPaths(settings.wowPath).addonsPath,
+				'Auctionator'
+			)
+			if (!isInnKAuctionator(toc)) return []
+			const catalog = await sirus?.get('launch')
+			const official = (catalog?.entries ?? parseSirusCatalog(bundled)).find(
+				(x) => x.id === officialAuctionatorId
+			)
+			const warning = auctionatorWarning(toc, official?.sirus?.version)
+			return warning ? [warning] : []
+		},
 		list: () => list(false),
 		check: () => list(true, true),
 		install,
@@ -749,6 +899,16 @@ async function defaultFetchText(url: string, options: { token?: string } = {}): 
 
 async function rejectTrashItem(): Promise<void> {
 	throw new Error('Корзина недоступна')
+}
+
+function ensureSupportedClients(entry: AddonCatalogEntry, clients: WowClient[]) {
+	if (
+		entry.patchListType &&
+		clients.some(
+			(client) => client.patchListType && client.patchListType !== entry.patchListType
+		)
+	)
+		throw new Error(entry.name + ' поддерживает только Dragonflight UI')
 }
 
 function getStorePath(settings: LauncherSettings): string {

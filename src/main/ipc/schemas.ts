@@ -394,7 +394,24 @@ const addonClientLinkSchema = z.object({
 	state: z.enum(['linked', 'partial', 'missing', 'copy', 'external', 'broken', 'unavailable'])
 })
 
+export const addonInfoSchema = z.string()
+const compatibilityWarningSchema = z.object({
+	name: z.string(),
+	version: z.string().optional(),
+	revision: z.string().optional(),
+	latestRevision: z.string()
+})
+export const addonCompatibilitySchema = z.array(compatibilityWarningSchema)
+
 export const addonCatalogEntrySchema = z.object({
+	sirus: z
+		.object({
+			version: z.string(),
+			downloads: z.number().optional(),
+			updatedAt: z.string().optional()
+		})
+		.optional(),
+	patchListType: z.string().optional(),
 	id: z.string(),
 	source: addonCatalogSourceSchema,
 	name: z.string(),
@@ -416,6 +433,9 @@ export const addonCatalogEntrySchema = z.object({
 })
 
 const addonSummarySchema = addonCatalogEntrySchema.extend({
+	switchSource: z.boolean().optional(),
+	installedSirusRevision: z.string().optional(),
+	compatibility: compatibilityWarningSchema.optional(),
 	status: addonStatusSchema,
 	installedVersion: z.string().optional(),
 	remoteVersion: z.string().optional(),
@@ -428,6 +448,7 @@ const addonSummarySchema = addonCatalogEntrySchema.extend({
 })
 
 export const addonsListResultSchema = z.object({
+	sirusFallback: z.boolean().optional(),
 	loadedAt: z.string(),
 	total: z.number(),
 	community: z.number(),
@@ -445,6 +466,7 @@ export const addonActionInputSchema = z
 
 export const addonInstallInputSchema = z
 	.object({
+		replaceSource: z.boolean().optional(),
 		addonId: z.string().min(1),
 		clientIds: z.array(z.string().min(1)).optional()
 	})

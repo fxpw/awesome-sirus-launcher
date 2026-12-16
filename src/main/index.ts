@@ -27,6 +27,7 @@ import {
 import { createSirusApi } from '@main/accounts/sirusApi'
 import { launchPlanSchema, favoriteSchema } from '@main/accounts/accountModel'
 import { createAccountService } from '@main/accounts/accountService'
+import { createSirusCatalogService } from '@main/addons/sirusCatalogService'
 import { createAddonService } from '@main/addons/addonService'
 import { unzipToDirectory } from '@main/archive/unzipToDirectory'
 import { createWtfBackupService } from '@main/backup/wtfBackupService'
@@ -58,6 +59,8 @@ import {
 	addAccountInputSchema,
 	addCustomAddonInputSchema,
 	addonActionInputSchema,
+	addonInfoSchema,
+	addonCompatibilitySchema,
 	addonDeleteResultSchema,
 	addonInstallInputSchema,
 	addonInstallResultSchema,
@@ -139,6 +142,16 @@ const clientPatchService = createClientPatchService(
 const settingsService = createSettingsService(settingsStore, (wowPath) =>
 	clientPatchService.detectPatchListTypeForPath(wowPath)
 )
+const sirusAddons = createSirusCatalogService(
+	() => app.getPath('userData'),
+	(url) => fetchJson(url, { signal: AbortSignal.timeout(6000) }),
+	downloadFile,
+	() =>
+		githubNetworkService.fetchText(
+			'https://raw.githubusercontent.com/sirus-addons/Auctionator/master/addon-meta.yml',
+			{ timeoutMs: 2500 }
+		)
+)
 const addonService = createAddonService(
 	() => app.getPath('userData'),
 	settingsStore,
@@ -146,7 +159,8 @@ const addonService = createAddonService(
 	(url, targetPath, options) => githubNetworkService.downloadFile(url, targetPath, options),
 	unzipToDirectory,
 	(url, options) => githubNetworkService.fetchText(url, options),
-	(path) => shell.trashItem(path)
+	(path) => shell.trashItem(path),
+	sirusAddons
 )
 const miningService = createMiningService(
 	() => app.getPath('userData'),
@@ -740,6 +754,15 @@ function registerIpcHandlers(): void {
 		async (input) => clientPatchService.detectPatchType(input)
 	)
 
+	registerIpcHandler(ipcChannels.addons.info, addonActionInputSchema, addonInfoSchema, (input) =>
+		addonService.info(input)
+	)
+	registerIpcHandler(
+		ipcChannels.addons.compatibility,
+		voidInputSchema,
+		addonCompatibilitySchema,
+		() => addonService.compatibility()
+	)
 	registerIpcHandler(ipcChannels.addons.list, voidInputSchema, addonsListResultSchema, async () =>
 		addonService.list()
 	)
@@ -909,6 +932,7 @@ if (!app.requestSingleInstanceLock()) {
 
 	app.whenReady().then(() => {
 		registerIpcHandlers()
+		void sirusAddons.get()
 		createWindow()
 		void sirusLauncherVersionService.refresh().catch((error) => {
 			console.warn(
