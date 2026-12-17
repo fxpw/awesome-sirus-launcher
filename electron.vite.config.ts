@@ -1,9 +1,20 @@
 import { resolve } from 'node:path'
 import { defineConfig } from 'electron-vite'
 import vue from '@vitejs/plugin-vue'
+import { compilePortableUpdater } from './build/compilePortableUpdater'
 
 export default defineConfig({
 	main: {
+		plugins: [
+			{
+				name: 'portable-updater',
+				writeBundle(options) {
+					if (process.platform !== 'win32') return
+					if (!options.dir) throw new Error('Не найдена папка сборки Windows')
+					compilePortableUpdater(options.dir)
+				}
+			}
+		],
 		define: {
 			'process.env.ASL_SIRUS_PUBLIC_CLIENT_ID': JSON.stringify(
 				process.env.ASL_SIRUS_PUBLIC_CLIENT_ID?.trim() ?? ''

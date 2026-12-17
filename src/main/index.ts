@@ -1,6 +1,4 @@
 import { dirname, join } from 'node:path'
-import { writeFile } from 'node:fs/promises'
-import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
 import {
 	app,
@@ -28,6 +26,7 @@ import { createSirusApi } from '@main/accounts/sirusApi'
 import { launchPlanSchema, favoriteSchema } from '@main/accounts/accountModel'
 import { createAccountService } from '@main/accounts/accountService'
 import { createSirusCatalogService } from '@main/addons/sirusCatalogService'
+import { createSirusNetwork } from '@main/addons/electronSirusNetwork'
 import { createAddonService } from '@main/addons/addonService'
 import { unzipToDirectory } from '@main/archive/unzipToDirectory'
 import { createWtfBackupService } from '@main/backup/wtfBackupService'
@@ -45,8 +44,8 @@ import { createClientRegistrationStore } from '@main/device/clientRegistrationSt
 import { createSecureConnectionService } from '@main/secureConnection/secureConnectionService'
 import { createSirusLauncherVersionService } from '@main/sirus/sirusLauncherVersionService'
 import { createChildProcessMiningRunner, createMiningService } from '@main/mining/miningService'
-import { createPortableUpdateScript } from '@core/updater/portableUpdateScript'
 import { createAppUpdateService } from '@main/updater/appUpdateService'
+import { runPortableUpdate } from '@main/updater/runPortableUpdate'
 import { isAllowedExternalUrl } from '@main/externalUrl'
 import { getPreloadPath } from '@main/windowPaths'
 import {
@@ -142,10 +141,11 @@ const clientPatchService = createClientPatchService(
 const settingsService = createSettingsService(settingsStore, (wowPath) =>
 	clientPatchService.detectPatchListTypeForPath(wowPath)
 )
+const sirusNetwork = createSirusNetwork(githubNetworkService)
 const sirusAddons = createSirusCatalogService(
 	() => app.getPath('userData'),
-	(url) => fetchJson(url, { signal: AbortSignal.timeout(6000) }),
-	downloadFile,
+	sirusNetwork.getJson,
+	sirusNetwork.download,
 	() =>
 		githubNetworkService.fetchText(
 			'https://raw.githubusercontent.com/sirus-addons/Auctionator/master/addon-meta.yml',
@@ -243,28 +243,12 @@ const appUpdateService = createAppUpdateService(
 	{
 		isPortableLaunch: () => isPortableLaunch(),
 		getExecutablePath: () => process.env.PORTABLE_EXECUTABLE_FILE ?? process.execPath,
-		runPortableUpdate: async ({ downloadedPath, executablePath }) => {
-			const scriptPath = join(tmpdir(), `awesome-sirus-launcher-update-${process.pid}.ps1`)
-			await writeFile(
-				scriptPath,
-				createPortableUpdateScript({
-					currentPid: process.pid,
-					downloadedPath,
-					executablePath
-				}),
-				'utf8'
-			)
-			const child = spawn(
-				'powershell.exe',
-				['-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', scriptPath],
-				{
-					detached: true,
-					stdio: 'ignore',
-					windowsHide: true
-				}
-			)
-			child.unref()
-		}
+		runPortableUpdate: (input) =>
+			runPortableUpdate(input, {
+				launcherPid: process.pid,
+				bundledUpdater: join(__dirname, 'PortableUpdater.exe'),
+				updateDirectory: join(app.getPath('userData'), 'updates')
+			})
 	}
 )
 
@@ -437,7 +421,7 @@ function registerIpcHandlers(): void {
 		ipcChannels.github.testConnection,
 		voidInputSchema,
 		githubConnectionCheckSchema,
-		async () => githubNetworkService.testConnection()
+		sirusNetwork.testConnection
 	)
 
 	registerIpcHandler(

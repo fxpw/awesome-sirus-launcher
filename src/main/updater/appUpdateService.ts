@@ -3,7 +3,7 @@ import {
 	mapGitHubRelease,
 	type GitHubReleaseResponse
 } from '@core/updater/appUpdate'
-import { getPortableUpdateDownloadPath, sanitizeFileName } from '@core/updater/portableUpdateScript'
+import { getPortableUpdateDownloadPath, sanitizeFileName } from '@core/updater/updatePaths'
 import { isRecord } from '@core/isRecord'
 import { mkdir, open, rm, stat } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
@@ -15,7 +15,7 @@ import type { SecretStore } from '@main/secrets/memorySecretStore'
 export const appReleasesUrl =
 	'https://api.github.com/repos/fxpw/awesome-sirus-launcher/releases?per_page=20'
 
-interface PortableUpdateInput {
+export interface PortableUpdateInput {
 	downloadedPath: string
 	executablePath: string
 }
@@ -66,23 +66,29 @@ export function createAppUpdateService(
 
 			const isPortableLaunch = runtime.isPortableLaunch?.() ?? false
 			const asset = selectInstallAsset(update.latest.assets, isPortableLaunch)
+			if (!asset && isPortableLaunch)
+				throw new Error('В релизе нет portable-версии лаунчера для Windows')
 			if (!asset) throw new Error('В релизе нет Windows .exe установщика')
 
-			const targetPath = isPortableLaunch
-				? getPortableUpdateDownloadPath(asset.name, getPortableExecutablePath(runtime))
+			const executablePath = isPortableLaunch ? getPortableExecutablePath(runtime) : undefined
+			const targetPath = executablePath
+				? getPortableUpdateDownloadPath(asset.name, executablePath)
 				: join(getUserDataPath(), 'updates', sanitizeFileName(asset.name))
 			await mkdir(dirname(targetPath), { recursive: true })
 
-			await downloadUpdateAsset(asset, targetPath)
-			if (isPortableLaunch) {
+			if (executablePath) {
 				if (!runtime.runPortableUpdate) {
 					throw new Error('Portable updater не настроен')
 				}
-				await runtime.runPortableUpdate({
-					downloadedPath: targetPath,
-					executablePath: getPortableExecutablePath(runtime)
-				})
+				try {
+					await downloadUpdateAsset(asset, targetPath)
+					await runtime.runPortableUpdate({ downloadedPath: targetPath, executablePath })
+				} catch (error) {
+					await rm(targetPath, { force: true }).catch(() => undefined)
+					throw error
+				}
 			} else {
+				await downloadUpdateAsset(asset, targetPath)
 				await runInstaller(targetPath)
 			}
 
@@ -160,11 +166,7 @@ export function selectInstallAsset(
 	})
 
 	if (preferPortable) {
-		return (
-			candidates.find((asset) => /portable/i.test(asset.name)) ??
-			candidates.find((asset) => /setup/i.test(asset.name)) ??
-			candidates[0]
-		)
+		return candidates.find((asset) => /portable/i.test(asset.name))
 	}
 
 	return (
