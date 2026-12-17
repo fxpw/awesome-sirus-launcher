@@ -1,6 +1,15 @@
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
-import { access, appendFile, copyFile, mkdtemp, readFile, readdir, rm } from 'node:fs/promises'
+import {
+	access,
+	appendFile,
+	copyFile,
+	mkdtemp,
+	readFile,
+	readdir,
+	realpath,
+	rm
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -47,6 +56,12 @@ describe.runIf(process.platform === 'win32')('Windows portable updater', () => {
 		return { dir, executablePath, downloadedPath, start }
 	}
 
+	async function expectStartedIn(dir: string) {
+		const reported = await readFile(join(dir, 'started'), 'utf8')
+		const [actual, expected] = await Promise.all([realpath(reported), realpath(dir)])
+		expect(actual).toBe(expected)
+	}
+
 	it('refuses to close the launcher if the helper cannot prepare the update', async () => {
 		const { start, executablePath } = await fixture()
 		await expect(start(process.pid)).rejects.toMatchObject({
@@ -73,7 +88,7 @@ describe.runIf(process.platform === 'win32')('Windows portable updater', () => {
 			wrapper.stdin.end()
 			await vi.waitFor(
 				async () => {
-					expect(await readFile(join(dir, 'started'), 'utf8')).toBe(dir)
+					await expectStartedIn(dir)
 					expect((await readdir(dir)).filter((name) => name.endsWith('.bak'))).toEqual([])
 				},
 				{ timeout: 10000, interval: 150 }
@@ -95,10 +110,7 @@ describe.runIf(process.platform === 'win32')('Windows portable updater', () => {
 		} finally {
 			launcher.stdin.end()
 		}
-		await vi.waitFor(
-			async () => expect(await readFile(join(dir, 'started'), 'utf8')).toBe(dir),
-			{ timeout: 8000 }
-		)
+		await vi.waitFor(() => expectStartedIn(dir), { timeout: 8000 })
 		expect(await readFile(executablePath)).toEqual(await readFile(stub))
 		expect(await readFile(executablePath + '.update.log', 'utf8')).toContain(
 			'exited immediately'
