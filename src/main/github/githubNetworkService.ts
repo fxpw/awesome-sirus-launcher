@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs'
-import { open, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import { Readable, Transform } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import type { GitHubConnectionCheck, LauncherSettings } from '@shared/contracts'
@@ -7,6 +7,7 @@ import { LauncherError } from '@shared/errors'
 import { createGitHubAuthHeaders, isTrustedGitHubUrl } from '@core/github/githubAuth'
 import { createGitHubHttpError, createGitHubNetworkError } from '@core/github/githubErrors'
 import type { SettingsStore } from '@main/settings/fileSettingsStore'
+import { hasZipSignature } from '@main/downloads/zipSignature'
 
 export interface GitHubProxyConfig {
 	mode: 'system' | 'fixed_servers'
@@ -27,7 +28,8 @@ export interface GitHubRequestOptions {
 	token?: string
 }
 
-export interface GitHubNetworkService {
+export interface GitHubNetworkService<S extends GitHubFetchSession = GitHubFetchSession> {
+	withSession<T>(run: (networkSession: S, usingProxy: boolean) => Promise<T>): Promise<T>
 	fetchJson(url: string, options?: GitHubRequestOptions): Promise<unknown>
 	fetchText(url: string, options?: GitHubRequestOptions): Promise<string>
 	downloadFile(
@@ -40,10 +42,10 @@ export interface GitHubNetworkService {
 
 const connectionCheckUrl = 'https://github.com/github/gitignore/archive/refs/heads/main.zip'
 
-export function createGitHubNetworkService(
+export function createGitHubNetworkService<S extends GitHubFetchSession>(
 	settingsStore: SettingsStore,
-	getSession: () => GitHubFetchSession
-): GitHubNetworkService {
+	getSession: () => S
+): GitHubNetworkService<S> {
 	let configuredFingerprint = ''
 	let configurationQueue = Promise.resolve()
 	let activeRequests = 0
@@ -110,7 +112,7 @@ export function createGitHubNetworkService(
 	}
 
 	async function acquireSession(): Promise<{
-		networkSession: GitHubFetchSession
+		networkSession: S
 		usingProxy: boolean
 		release: () => void
 	}> {
@@ -172,6 +174,14 @@ export function createGitHubNetworkService(
 	}
 
 	return {
+		async withSession(run) {
+			const lease = await acquireSession()
+			try {
+				return await run(lease.networkSession, lease.usingProxy)
+			} finally {
+				lease.release()
+			}
+		},
 		async fetchJson(url, options) {
 			return request(url, options ?? {}, async (response) => {
 				assertNotHtmlResponse(response)
@@ -299,21 +309,5 @@ function isGitHubSourceArchiveUrl(value: string): boolean {
 		return url.hostname.toLowerCase() === 'github.com' && url.pathname.endsWith('.zip')
 	} catch {
 		return false
-	}
-}
-
-async function hasZipSignature(filePath: string): Promise<boolean> {
-	const handle = await open(filePath, 'r')
-	try {
-		const signature = Buffer.alloc(4)
-		const { bytesRead } = await handle.read(signature, 0, signature.length, 0)
-		if (bytesRead !== signature.length) return false
-		return (
-			signature.equals(Buffer.from([0x50, 0x4b, 0x03, 0x04])) ||
-			signature.equals(Buffer.from([0x50, 0x4b, 0x05, 0x06])) ||
-			signature.equals(Buffer.from([0x50, 0x4b, 0x07, 0x08]))
-		)
-	} finally {
-		await handle.close()
 	}
 }

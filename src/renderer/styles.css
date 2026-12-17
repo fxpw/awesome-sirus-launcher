@@ -2079,6 +2079,43 @@ select.field option {
 	min-height: var(--control-sm);
 }
 
+.addon-feedback {
+	display: grid;
+	align-content: center;
+	min-width: 0;
+	min-height: 1lh;
+	gap: 16px;
+	font-size: 13px;
+}
+
+.addon-feedback > p {
+	margin: 0;
+}
+
+.addon-progress--compact {
+	grid-template-columns: minmax(0, auto) minmax(80px, 1fr) 4ch;
+	align-items: center;
+	padding: 0;
+	border: 0;
+	background: none;
+	font-variant-numeric: tabular-nums;
+}
+
+.addon-progress--compact .operation-progress__meta strong {
+	white-space: nowrap;
+}
+
+.addon-progress--compact .operation-progress__meta span {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+.addon-progress--compact .operation-progress__stats {
+	justify-content: flex-end;
+	color: var(--ok);
+}
+
 .addon-summary {
 	display: flex;
 	flex-wrap: wrap;
@@ -2363,6 +2400,41 @@ select.field option {
 .addons-table__row .path-text span {
 	color: var(--text-muted);
 	font-size: 12px;
+}
+
+.addon-category,
+.addon-row-progress {
+	grid-area: 2 / 1;
+	min-height: 1lh;
+}
+
+.addon-row-progress + .addon-category {
+	visibility: hidden;
+}
+
+.addon-row-progress {
+	display: grid;
+	align-content: space-between;
+	align-self: center;
+	height: 1lh;
+	font-size: 12px;
+}
+
+.addon-row-progress__caption {
+	display: flex;
+	justify-content: space-between;
+	line-height: 1;
+	font-variant-numeric: tabular-nums;
+}
+
+.addons-table__row .path-text .addon-row-progress__caption span {
+	color: var(--ok);
+	font-size: 11px;
+}
+
+.addon-row-progress .operation-progress__bar {
+	height: 3px;
+	background: var(--line-strong);
 }
 
 .addon-name-line {

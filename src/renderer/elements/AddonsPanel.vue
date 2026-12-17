@@ -26,10 +26,12 @@ import type {
 	LauncherSettings
 } from '@shared/contracts'
 import { launcherApi } from '@renderer/api/launcherApi'
+import AddonRowProgress from '@renderer/components/AddonRowProgress.vue'
 import BaseButton from '@renderer/components/BaseButton.vue'
 import BasePanel from '@renderer/components/BasePanel.vue'
 import StatusBadge from '@renderer/components/StatusBadge.vue'
 import TextField from '@renderer/components/TextField.vue'
+import { useAddonProgress } from '@renderer/composables/useAddonProgress'
 import { useLocale } from '@renderer/composables/useLocale'
 import AddonClientsModal from '@renderer/elements/AddonClientsModal.vue'
 import {
@@ -66,13 +68,14 @@ const sirusFallback = ref(false)
 let refreshSequence = 0
 let infoTimer: number | undefined
 const checking = ref(false)
-const updatingAddonId = ref('')
 const deletingAddonId = ref('')
 const addonPendingDelete = ref<AddonSummary | null>(null)
 const customName = ref('')
 const customUrl = ref('')
 const notice = ref('')
 const error = ref('')
+const feedback = ref<HTMLElement | null>(null)
+const feedbackMinHeight = ref<string>()
 const updateFailures = ref<AddonSummary[]>([])
 const lastUpdateCount = ref<number | undefined>()
 const sortKey = ref<'name' | 'status'>('status')
@@ -101,7 +104,6 @@ const installedOnly = ref(
 	)
 )
 const collapsedTables = ref(new Set<AddonCatalogSource>())
-const addonProgress = ref<AddonProgress | null>(null)
 const clientsDialog = ref<{ addonId: string; mode: AddonClientsDialogMode } | null>(null)
 const linkSkips = ref<AddonClientLinkSkip[]>([])
 let removeAddonProgressListener: (() => void) | undefined
@@ -116,6 +118,8 @@ const linksEnabled = computed(() => props.settings?.addonLinksEnabled === true)
 const clients = computed(() => props.settings?.clients ?? [])
 const addonListKey = computed(() => createAddonListKey(props.settings))
 const addons = computed(() => mergeAddonLists(catalogAddons.value, checkedAddons.value))
+const { addonProgress, rows, installingId, beginInstall, finishOperation } =
+	useAddonProgress(addons)
 const incompatibility = computed(
 	() => addons.value.find((item) => item.compatibility)?.compatibility
 )
@@ -144,7 +148,7 @@ const addonsBySource = computed(() => {
 		custom: [],
 		local: []
 	}
-	for (const addon of addons.value) groups[addon.source].push(addon)
+	for (const addon of rows.value) groups[addon.source].push(addon)
 	return groups
 })
 const problemCount = computed(
@@ -190,6 +194,11 @@ const addonTables = computed(() =>
 )
 const isChecking = computed(() => checking.value || props.checkingExternal === true)
 const isBusy = computed(() => running.value || props.checkingExternal === true)
+const compactProgress = computed(
+	() =>
+		addonProgress.value?.operation === 'install' ||
+		(!isBusy.value && addonProgress.value?.phase === 'completed')
+)
 
 watch(
 	() => props.addonResult,
@@ -218,6 +227,11 @@ watch([addonListKey, running], ([key, busy]) => {
 })
 
 watch(running, (busy) => emit('busy', busy))
+
+watch(installingId, (id) => {
+	feedbackMinHeight.value =
+		id && feedback.value ? `${feedback.value.getBoundingClientRect().height}px` : undefined
+})
 
 onBeforeUnmount(() => emit('busy', false))
 
@@ -278,6 +292,7 @@ function confirmSource(addon: AddonSummary): boolean {
 }
 
 async function installAddon(addon: AddonSummary): Promise<void> {
+	hideTooltip()
 	if (linksEnabled.value && getClientsDialogMode(addon) === 'install') {
 		openClientsDialog(addon)
 		return
@@ -285,7 +300,7 @@ async function installAddon(addon: AddonSummary): Promise<void> {
 
 	if (!confirmSource(addon)) return
 	await run(async () => {
-		updatingAddonId.value = addon.id
+		beginInstall(addon)
 		const result = await launcherApi.addons.install({
 			addonId: addon.id,
 			replaceSource: addon.switchSource,
@@ -321,9 +336,9 @@ async function applyAddonClients(clientIds: string[], replace: boolean): Promise
 
 	await run(async () => {
 		const addonId = dialog.addonId
-		updatingAddonId.value = addonId
 		linkSkips.value = []
 		if (dialog.mode === 'install') {
+			beginInstall(target)
 			const installed = await launcherApi.addons.install({
 				addonId,
 				clientIds,
@@ -445,12 +460,13 @@ async function run(action: () => Promise<void>): Promise<void> {
 		failedAction = undefined
 	} catch (err) {
 		failedAction = action
+		addonProgress.value = null
 		error.value = getUserErrorMessage(err, t('addons.error'))
 	} finally {
 		running.value = false
 		loading.value = false
 		checking.value = false
-		updatingAddonId.value = ''
+		finishOperation()
 		deletingAddonId.value = ''
 	}
 }
@@ -471,6 +487,7 @@ function isRemoteConnectionMessage(message: string): boolean {
 	const normalized = message.toLocaleLowerCase()
 	return [
 		'github',
+		'sirus.su',
 		'прокси',
 		'proxy',
 		'vpn',
@@ -489,28 +506,16 @@ function isRemoteConnectionMessage(message: string): boolean {
 const addonProgressLabel = computed(() => {
 	const progress = addonProgress.value
 	if (!progress) return ''
-	const name = progress.addonName ?? t('addons.progress.unknown')
-	if (progress.phase === 'completed') {
-		return t('addons.progress.completed', {
-			name,
-			current: progress.completed,
-			total: Math.max(progress.total, 1)
-		})
-	}
-
-	const key =
-		progress.phase === 'preparing'
-			? 'addons.progress.preparing'
-			: progress.phase === 'downloading'
-				? 'addons.progress.downloading'
-				: progress.phase === 'extracting'
-					? 'addons.progress.extracting'
-					: 'addons.progress.installing'
-
-	return t(key, {
-		name,
-		current: Math.min(progress.completed + 1, Math.max(progress.total, 1)),
-		total: Math.max(progress.total, 1)
+	if (progress.operation === 'update-all' && compactProgress.value && notice.value)
+		return notice.value
+	const total = Math.max(progress.total, 1)
+	return t(`addons.progress.${progress.phase}`, {
+		name: progress.addonName ?? t('addons.progress.unknown'),
+		current:
+			progress.phase === 'completed'
+				? progress.completed
+				: Math.min(progress.completed + 1, total),
+		total
 	})
 })
 
@@ -664,7 +669,10 @@ function getRequiredNames(addon: AddonSummary): string {
 }
 
 function getInstallActionLabel(addon: AddonSummary): string {
-	if (updatingAddonId.value === addon.id) return t('addons.installing')
+	if (installingId.value === addon.id)
+		return t(
+			addonProgress.value?.phase === 'completed' ? 'addons.checking' : 'addons.installing'
+		)
 	if (addon.switchSource) return t('addons.switch')
 	if (addon.status === 'installed') return t('addons.reinstall')
 	return t('addons.install')
@@ -698,6 +706,7 @@ function getSortAria(key: 'name' | 'status'): 'ascending' | 'descending' | 'none
 }
 
 async function showTooltip(addon: AddonSummary, event: MouseEvent): Promise<void> {
+	if (installingId.value === addon.id) return
 	tooltipAnchorX = event.clientX
 	tooltipAnchorY = event.clientY
 	activeTooltip.value = {
@@ -852,49 +861,58 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 				>{{ t('addons.chooseSirus') }}</BaseButton
 			>
 		</section>
-		<div v-if="addonProgress" class="operation-progress">
-			<div class="operation-progress__meta">
-				<strong>{{ t('addons.progress.title') }}</strong>
-				<span>{{ addonProgressLabel }}</span>
+		<div ref="feedback" class="addon-feedback" :style="{ minHeight: feedbackMinHeight }">
+			<div
+				v-if="addonProgress"
+				class="operation-progress"
+				:class="{ 'addon-progress--compact': compactProgress }"
+			>
+				<div class="operation-progress__meta">
+					<strong>{{ t('addons.progress.title') }}</strong>
+					<span :title="addonProgressLabel">{{ addonProgressLabel }}</span>
+				</div>
+				<div class="operation-progress__bar" aria-hidden="true">
+					<span :style="{ width: `${addonProgress.percent}%` }" />
+				</div>
+				<div class="operation-progress__stats">
+					<span>{{ addonProgress.percent }}%</span>
+					<span v-if="!compactProgress">
+						{{ Math.min(addonProgress.completed, Math.max(addonProgress.total, 1)) }} /
+						{{ Math.max(addonProgress.total, 1) }}
+					</span>
+				</div>
 			</div>
-			<div class="operation-progress__bar" aria-hidden="true">
-				<span :style="{ width: `${addonProgress.percent}%` }" />
-			</div>
-			<div class="operation-progress__stats">
-				<span>{{ addonProgress.percent }}%</span>
-				<span>
-					{{ Math.min(addonProgress.completed, Math.max(addonProgress.total, 1)) }} /
-					{{ Math.max(addonProgress.total, 1) }}
-				</span>
-			</div>
-		</div>
 
-		<section
-			v-if="showRemoteWarning"
-			class="addon-remote-warning"
-			:role="hasRemoteOperationError ? 'alert' : 'status'"
-		>
-			<div class="addon-remote-warning__content">
-				<strong>{{ t('addons.remoteWarningTitle') }}</strong>
-				<p>{{ remoteWarningDescription }}</p>
-				<details v-if="remoteWarningDetails.length > 0">
-					<summary>{{ t('addons.remoteWarningDetails') }}</summary>
-					<ul>
-						<li v-for="detail in remoteWarningDetails" :key="detail.id">
-							{{ detail.message }}
-						</li>
-					</ul>
-				</details>
-			</div>
-			<div class="addon-remote-warning__actions">
-				<BaseButton variant="ghost" :disabled="isBusy" @click="retryRemoteOperation">
-					{{ isChecking ? t('addons.checking') : t('addons.retry') }}
-				</BaseButton>
-				<BaseButton variant="ghost" @click="emit('open-settings')">
-					{{ t('addons.openConnectionSettings') }}
-				</BaseButton>
-			</div>
-		</section>
+			<section
+				v-if="showRemoteWarning"
+				class="addon-remote-warning"
+				:role="hasRemoteOperationError ? 'alert' : 'status'"
+			>
+				<div class="addon-remote-warning__content">
+					<strong>{{ t('addons.remoteWarningTitle') }}</strong>
+					<p>{{ remoteWarningDescription }}</p>
+					<details v-if="remoteWarningDetails.length > 0">
+						<summary>{{ t('addons.remoteWarningDetails') }}</summary>
+						<ul>
+							<li v-for="detail in remoteWarningDetails" :key="detail.id">
+								{{ detail.message }}
+							</li>
+						</ul>
+					</details>
+				</div>
+				<div class="addon-remote-warning__actions">
+					<BaseButton variant="ghost" :disabled="isBusy" @click="retryRemoteOperation">
+						{{ isChecking ? t('addons.checking') : t('addons.retry') }}
+					</BaseButton>
+					<BaseButton variant="ghost" @click="emit('open-settings')">
+						{{ t('addons.openConnectionSettings') }}
+					</BaseButton>
+				</div>
+			</section>
+
+			<p v-if="notice && !compactProgress" class="notice">{{ notice }}</p>
+			<p v-if="error && !hasRemoteOperationError" class="error" role="alert">{{ error }}</p>
+		</div>
 
 		<div class="addon-custom-form">
 			<TextField v-model="customName" :placeholder="t('addons.customName')" />
@@ -916,9 +934,6 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 				{{ t('addons.customImport') }}
 			</BaseButton>
 		</div>
-
-		<p v-if="notice" class="notice">{{ notice }}</p>
-		<p v-if="error && !hasRemoteOperationError" class="error" role="alert">{{ error }}</p>
 
 		<section v-for="table in addonTables" :key="table.key" class="addon-table-section">
 			<div class="addon-table-section__heading">
@@ -1033,7 +1048,13 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 								{{ t('addons.requires', { names: getRequiredNames(addon) }) }}
 							</StatusBadge>
 						</div>
-						<span>{{
+						<AddonRowProgress
+							v-if="installingId === addon.id && addonProgress"
+							:phase="addonProgress.phase"
+							:percent="addonProgress.percent"
+							:label="addonProgressLabel"
+						/>
+						<span class="addon-category">{{
 							addon.source === 'local'
 								? addon.localPath
 								: addon.category || addon.author || addon.description
@@ -1052,7 +1073,17 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 							>
 						</template>
 					</span>
-					<StatusBadge :tone="getStatusTone(addon)" :title="getStatusReason(addon)">
+					<StatusBadge
+						v-if="installingId === addon.id && addonProgress?.phase === 'completed'"
+						tone="ok"
+					>
+						{{ t('addons.status.installed') }}
+					</StatusBadge>
+					<StatusBadge
+						v-else
+						:tone="getStatusTone(addon)"
+						:title="getStatusReason(addon)"
+					>
 						{{ getStatusLabel(addon) }}
 					</StatusBadge>
 					<button

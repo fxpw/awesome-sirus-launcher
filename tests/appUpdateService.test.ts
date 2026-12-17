@@ -165,6 +165,14 @@ describe('app update service', () => {
 		expect(asset?.downloadUrl).toBe('https://example.test/portable.exe')
 	})
 
+	it('never replaces a portable launcher with a Setup installer', () => {
+		const setup = {
+			name: 'Awesome-Sirus-Launcher-Setup-1.2.0.exe',
+			downloadUrl: 'https://example.test/setup.exe'
+		}
+		expect(selectInstallAsset([setup], true)).toBeUndefined()
+	})
+
 	it('downloads the selected update asset and runs it', async () => {
 		const root = await mkdtemp(join(tmpdir(), 'sirus-app-update-'))
 		const downloadedUrls: string[] = []
@@ -298,6 +306,46 @@ describe('app update service', () => {
 
 		expect(launchedPaths).toEqual([result.downloadedPath])
 		expect(portableUpdates).toEqual([])
+	})
+
+	it('cleans up the portable download if the helper cannot start', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-portable-failed-'))
+		const executablePath = join(root, 'Launcher.exe')
+		await writeFile(executablePath, 'old build')
+		const service = createAppUpdateService(
+			'1.0.0',
+			createSettingsStore(false),
+			createSecretStore(),
+			async () => [
+				{
+					tag_name: 'v1.2.0',
+					html_url: 'https://example.test/release',
+					assets: [
+						{
+							name: 'Portable.exe',
+							browser_download_url: 'https://example.test/portable.exe',
+							size: fakeExecutable.length
+						}
+					]
+				}
+			],
+			async () => undefined,
+			async (_url, targetPath) => writeFile(targetPath, fakeExecutable),
+			async () => undefined,
+			() => root,
+			{
+				isPortableLaunch: () => true,
+				getExecutablePath: () => executablePath,
+				runPortableUpdate: async () => {
+					throw new Error('helper unavailable')
+				}
+			}
+		)
+		await expect(service.install()).rejects.toThrow('helper unavailable')
+		await expect(readFile(executablePath, 'utf8')).resolves.toBe('old build')
+		await expect(readFile(join(root, 'Portable.exe.download'))).rejects.toMatchObject({
+			code: 'ENOENT'
+		})
 	})
 
 	it('downloads portable updates next to the running executable', async () => {

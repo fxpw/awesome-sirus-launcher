@@ -17,9 +17,11 @@
 	},
 	"include": [
 		"electron.vite.config.ts",
+		"build/compilePortableUpdater.ts",
 		"src/main/**/*.ts",
 		"src/preload/**/*.ts",
 		"src/core/**/*.ts",
+		"src/renderer/composables/useAddonProgress.ts",
 		"src/renderer/shared/**/*.ts",
 		"src/shared/**/*.ts",
 		"tests/**/*.ts"
