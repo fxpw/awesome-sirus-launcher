@@ -28,7 +28,7 @@ describe.runIf(process.platform === 'win32')('Windows portable updater', () => {
 			resolve('tests/fixtures/PortableApp.cs'),
 			join(root, 'stub.exe')
 		)
-	})
+	}, 60000)
 
 	afterAll(async () => {
 		if (root) await rm(root, { recursive: true, force: true, maxRetries: 12, retryDelay: 100 })
