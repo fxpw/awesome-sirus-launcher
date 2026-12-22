@@ -1118,11 +1118,7 @@ describe('DBM installation', () => {
 			},
 			async (archive, dir) => {
 				if (archive.endsWith('InnK Libs.zip')) {
-					return createAddonDir(
-						join(dir, 'InnK-Libs-main', '!InnK-Libs'),
-						'!InnK-Libs',
-						'1.4.1'
-					)
+					return createAddonDir(join(dir, '!InnK-Libs'), '!InnK-Libs', '1.4.1')
 				}
 				for (const folder of dbm.folders) {
 					await createAddonDir(join(dir, folder), folder, version)
@@ -1141,7 +1137,7 @@ describe('DBM installation', () => {
 			const result = await service.install({ addonId: dbm.id })
 
 			expect(downloads).toEqual([
-				'https://github.com/InnK-Addons/InnK-Libs/archive/refs/heads/main.zip',
+				'https://github.com/InnK-Addons/InnK-Libs/releases/download/v1.4.1/InnK-Libs-v1.4.1.zip',
 				`https://github.com/InnK-Addons/DBM_For_Sirus/releases/download/v${version}/DBM-v${version}.zip`
 			])
 			expect(result.addon).toMatchObject({
@@ -1212,11 +1208,7 @@ describe('addon requirements', () => {
 			},
 			async (archivePath, targetDir) =>
 				archivePath.endsWith('InnK Libs.zip')
-					? createAddonDir(
-							join(targetDir, 'InnK-Libs-main', '!InnK-Libs'),
-							'!InnK-Libs',
-							remote.libs
-						)
+					? createAddonDir(join(targetDir, '!InnK-Libs'), '!InnK-Libs', remote.libs)
 					: createAddonDir(
 							join(targetDir, 'AdiBags-for-Sirus-main', 'AdiBags'),
 							'AdiBags',

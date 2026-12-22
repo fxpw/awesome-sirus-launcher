@@ -575,6 +575,7 @@
 			"source": "community",
 			"name": "InnK Libs",
 			"versionUrl": "https://raw.githubusercontent.com/InnK-Addons/InnK-Libs/main/!InnK-Libs/!InnK-Libs.toc",
+			"archiveUrl": "https://github.com/InnK-Addons/InnK-Libs/releases/download/v{version}/InnK-Libs-v{version}.zip",
 			"branch": "main",
 			"folders": ["!InnK-Libs"],
 			"description": "Общие библиотеки для аддонов InnK-Addons. Ставится сам вместе с аддоном, которому нужен.",
