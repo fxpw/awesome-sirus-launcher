@@ -72,8 +72,16 @@ describe('addons core', () => {
 
 		expect(dbm).toMatchObject({
 			versionFolder: 'DBM-Core',
-			versionFile: 'DBM-Core.toc'
+			versionFile: 'DBM-Core.toc',
+			requires: ['community:innk-libs'],
+			patchListType: 'PTR'
 		})
+		expect(dbm?.folders).toHaveLength(34)
+		expect(dbm?.folders).toContain('DBM-StatusBarTimers')
+		expect(dbm?.folders).toContain('DBM-SirusKeys')
+		for (const removed of ['DBM-PvP', 'DBM-SpellTimers', 'DBM-VPVEM']) {
+			expect(dbm?.folders).not.toContain(removed)
+		}
 		expect(dbm?.folders).toContain('DBM-TolGarodePrison')
 		expect(dbm?.folders).not.toContain("DBM-Tol'GarodePrison")
 		expect(dbm?.folders).not.toContain('DBM-BronzeSanctuary')
@@ -1096,6 +1104,93 @@ describe('addon junctions', () => {
 	})
 })
 
+describe('DBM installation', () => {
+	const dbm = addonCatalog.addons.find((entry) => entry.id === 'community:dbm')!
+	const version = '10.1.17-Sirus'
+
+	function dbmService(root: string, settings: Partial<LauncherSettings>, downloads: string[]) {
+		return createAddonService(
+			() => root,
+			createMemorySettingsStore(settings),
+			createMemorySecretStore(),
+			async (url) => {
+				downloads.push(url)
+			},
+			async (archive, dir) => {
+				if (archive.endsWith('InnK Libs.zip')) {
+					return createAddonDir(
+						join(dir, 'InnK-Libs-main', '!InnK-Libs'),
+						'!InnK-Libs',
+						'1.4.1'
+					)
+				}
+				for (const folder of dbm.folders) {
+					await createAddonDir(join(dir, folder), folder, version)
+				}
+			},
+			async (url) => `## Version: ${url === dbm.versionUrl ? version : '1.4.1'}\n`
+		)
+	}
+
+	it('installs the DBM release with InnK Libs and keeps it current on the next check', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-dbm-install-'))
+		try {
+			const client = await createWowClient(root, 'df')
+			const downloads: string[] = []
+			const service = dbmService(root, { wowPath: client.path }, downloads)
+			const result = await service.install({ addonId: dbm.id })
+
+			expect(downloads).toEqual([
+				'https://github.com/InnK-Addons/InnK-Libs/archive/refs/heads/main.zip',
+				`https://github.com/InnK-Addons/DBM_For_Sirus/releases/download/v${version}/DBM-v${version}.zip`
+			])
+			expect(result.addon).toMatchObject({
+				installedVersion: version,
+				status: 'installed',
+				missingFolders: []
+			})
+			for (const folder of ['!InnK-Libs', 'DBM-StatusBarTimers', 'DBM-SirusKeys']) {
+				expect(existsSync(join(client.addonsPath, folder, `${folder}.toc`))).toBe(true)
+			}
+			expect((await service.updateAll()).total).toBe(0)
+		} finally {
+			await rm(root, { recursive: true, force: true })
+		}
+	})
+
+	it('adds new DBM modules only to already connected clients on update all', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-dbm-update-'))
+		try {
+			const main = await createWowClient(root, 'main')
+			const other = await createWowClient(root, 'other')
+			const settings = createJunctionSettings(root, [main, other])
+			const service = dbmService(root, settings, [])
+			for (const folder of dbm.folders.filter((name) => name !== 'DBM-SirusKeys')) {
+				const stored = join(root, 'store', folder)
+				await createAddonDir(stored, folder, '9.2.135')
+				await symlink(stored, join(main.addonsPath, folder), 'junction')
+			}
+
+			const result = await service.updateAll()
+
+			expect(result.installed).toHaveLength(1)
+			expect(result.installed[0].addon).toMatchObject({
+				status: 'installed',
+				clientLinks: [
+					{ clientId: main.id, state: 'linked' },
+					{ clientId: other.id, state: 'missing' }
+				]
+			})
+			for (const folder of ['DBM-SirusKeys', '!InnK-Libs']) {
+				expect((await lstat(join(main.addonsPath, folder))).isSymbolicLink()).toBe(true)
+				expect(existsSync(join(other.addonsPath, folder))).toBe(false)
+			}
+		} finally {
+			await rm(root, { recursive: true, force: true })
+		}
+	})
+})
+
 describe('addon requirements', () => {
 	const libsId = 'community:innk-libs'
 	const adiBagsId = 'community:adibags'
@@ -1438,13 +1533,14 @@ describe('Sirus addon installations', () => {
 		])
 		expect(await readToc(store, 'Auctionator')).toBe(source)
 	})
-	it('does not install a DF-only addon on a Legacy client', async () => {
-		const { service, github } = await prepare()
-		await expect(service.install({ addonId: 'community:luwifriends' })).rejects.toThrow(
-			'Dragonflight'
-		)
-		expect(github).not.toHaveBeenCalled()
-	})
+	it.each(['community:luwifriends', 'community:dbm'])(
+		'rejects DF-only %s on a Legacy client',
+		async (addonId) => {
+			const { service, github } = await prepare()
+			await expect(service.install({ addonId })).rejects.toThrow('Dragonflight')
+			expect(github).not.toHaveBeenCalled()
+		}
+	)
 })
 
 interface TestWowClient {

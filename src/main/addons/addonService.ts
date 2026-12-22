@@ -269,18 +269,19 @@ export function createAddonService(
 			throw new Error('Аддон подключён через junction и пропущен автообновлением')
 		}
 
+		const connectedClients = current.settings.clients.filter(
+			(client) =>
+				linkClients.includes(client) ||
+				existing.clientLinks.some(
+					({ clientId, state }) =>
+						clientId === client.id && (state === 'linked' || state === 'partial')
+				)
+		)
 		const progressState = createAddonProgressState('install', 1, 0)
 		await ensureRequirements(
 			entry,
 			current,
-			current.settings.clients.filter(
-				(client) =>
-					linkClients.includes(client) ||
-					existing.clientLinks.some(
-						({ clientId, state }) =>
-							clientId === client.id && (state === 'linked' || state === 'partial')
-					)
-			),
+			connectedClients,
 			[...chain, entry.id],
 			onProgress,
 			progressState
@@ -354,10 +355,13 @@ export function createAddonService(
 			const links = getStoreLinkTargets(entry, view.storePath).filter(({ target }) =>
 				existsSync(target)
 			)
+			const newLinks = links.filter(({ folder }) => existing.missingFolders.includes(folder))
 			const linkedClientIds: string[] = []
-			for (const client of linkClients) {
-				const problems = await linkClient(await readClientAddons(client), links, false)
-				if (links.length > 0 && problems.length === 0) linkedClientIds.push(client.id)
+			for (const client of connectedClients) {
+				const targets = linkClients.includes(client) ? links : newLinks
+				if (!targets.length) continue
+				const problems = await linkClient(await readClientAddons(client), targets, false)
+				if (problems.length === 0) linkedClientIds.push(client.id)
 			}
 
 			const addon = await summarizeAddon(
