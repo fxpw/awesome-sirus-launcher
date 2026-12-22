@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { mkdtemp } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -107,6 +107,87 @@ describe('GitHub network service', () => {
 			'Bearer secret-token'
 		)
 	})
+
+	it('retries a token-authenticated TOC 404 once without the token on the same proxy', async () => {
+		const proxyConfigs: GitHubProxyConfig[] = []
+		const session = createSession([], proxyConfigs)
+		const fetch = vi.mocked(session.fetch)
+		const url =
+			'https://raw.githubusercontent.com/InnK-Addons/InnK-Libs/main/!InnK-Libs/!InnK-Libs.toc'
+		fetch.mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+		const settings = createSettingsStore({
+			githubProxyEnabled: true,
+			githubProxyUrl: 'socks5://127.0.0.1:1080'
+		})
+		const service = createGitHubNetworkService(settings, () => session)
+
+		await expect(
+			service.fetchText(url, { token: 'test-token', headers: { Accept: 'text/plain' } })
+		).resolves.toBe('## Version: 1.0.0')
+		expect(fetch.mock.calls.map(([input]) => input)).toEqual([url, url])
+		const [, first] = fetch.mock.calls[0]
+		const [, second] = fetch.mock.calls[1]
+		expect(new Headers(first?.headers).get('authorization')).toBe('Bearer test-token')
+		expect(new Headers(second?.headers).has('authorization')).toBe(false)
+		expect(new Headers(second?.headers).get('accept')).toBe('text/plain')
+		expect(second?.signal).toBe(first?.signal)
+		expect(proxyConfigs).toEqual([
+			{ mode: 'fixed_servers', proxyRules: 'socks5://127.0.0.1:1080' }
+		])
+	})
+
+	it.each([
+		'https://github.com/InnK-Addons/InnK-Libs/releases/download/v1.4.1/InnK-Libs-v1.4.1.zip',
+		'https://github.com/owner/repo/archive/refs/heads/main.zip'
+	])('downloads a public ZIP after an authenticated 404 for %s', async (url) => {
+		const root = await mkdtemp(join(tmpdir(), 'github-release-retry-'))
+		try {
+			const path = join(root, 'libs.zip')
+			const session = createSession([], [])
+			const fetch = vi.mocked(session.fetch)
+			const zip = new Uint8Array([0x50, 0x4b, 0x03, 0x04])
+			fetch
+				.mockResolvedValueOnce(new Response('Not Found', { status: 404 }))
+				.mockResolvedValueOnce(new Response(zip))
+			const service = createGitHubNetworkService(createSettingsStore(), () => session)
+			await service.downloadFile(url, path, { token: 'test-token' })
+			expect(fetch).toHaveBeenCalledTimes(2)
+			expect(new Headers(fetch.mock.calls[1][1]?.headers).has('authorization')).toBe(false)
+			expect(await readFile(path)).toEqual(Buffer.from(zip))
+		} finally {
+			await rm(root, { recursive: true, force: true })
+		}
+	})
+
+	it('reports a genuine missing file after a single anonymous retry', async () => {
+		const session = createSession([], [])
+		vi.mocked(session.fetch).mockImplementation(async () => new Response(null, { status: 404 }))
+		const service = createGitHubNetworkService(createSettingsStore(), () => session)
+		await expect(
+			service.fetchText('https://raw.githubusercontent.com/owner/repo/main/missing.toc', {
+				token: 'test-token'
+			})
+		).rejects.toMatchObject({ code: 'GITHUB_NOT_FOUND' })
+		expect(session.fetch).toHaveBeenCalledTimes(2)
+	})
+
+	it.each([
+		['https://raw.githubusercontent.com/owner/repo/main/a.toc', undefined, 404],
+		['https://raw.githubusercontent.com/owner/repo/main/a.toc', 'test-token', 403],
+		['https://api.github.com/repos/owner/repo', 'test-token', 404],
+		['https://example.test/a.toc', 'test-token', 404]
+	] as const)(
+		'does not retry unrelated responses from %s (case %#)',
+		async (url, token, status) => {
+			const session = createSession([], [])
+			vi.mocked(session.fetch).mockResolvedValue(new Response(null, { status }))
+			const service = createGitHubNetworkService(createSettingsStore(), () => session)
+			await expect(service.fetchText(url, { token })).rejects.toMatchObject({
+				code: status === 404 ? 'GITHUB_NOT_FOUND' : 'GITHUB_FORBIDDEN'
+			})
+			expect(session.fetch).toHaveBeenCalledTimes(1)
+		}
+	)
 
 	it('returns a friendly proxy failure and does not fall back to a direct request', async () => {
 		const settingsStore = createSettingsStore({

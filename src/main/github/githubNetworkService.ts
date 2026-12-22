@@ -88,11 +88,27 @@ export function createGitHubNetworkService<S extends GitHubFetchSession>(
 				}
 			}
 
-			const response = await networkSession.fetch(url, {
-				method: options.method,
-				headers,
-				signal: controller.signal
-			})
+			const send = (requestHeaders: Headers) =>
+				networkSession.fetch(url, {
+					method: options.method,
+					headers: requestHeaders,
+					signal: controller.signal
+				})
+			let response = await send(headers)
+			// GitHub can return 404 for a public file when the token lacks access.
+			if (
+				response.status === 404 &&
+				(options.method ?? 'GET') === 'GET' &&
+				options.token &&
+				headers.has('authorization') &&
+				(url.startsWith('https://raw.githubusercontent.com/') ||
+					isGitHubSourceArchiveUrl(url))
+			) {
+				await response.body?.cancel()
+				const publicHeaders = new Headers(headers)
+				publicHeaders.delete('authorization')
+				response = await send(publicHeaders)
+			}
 			if (!response.ok) throw createGitHubHttpError(response)
 			return await readResponse(response, { usingProxy, refreshTimeout })
 		} catch (error) {
