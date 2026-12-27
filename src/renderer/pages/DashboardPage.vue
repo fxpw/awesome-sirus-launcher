@@ -32,6 +32,7 @@ import DashboardFooter from '@renderer/blocks/DashboardFooter.vue'
 import AppSidebar from '@renderer/blocks/AppSidebar.vue'
 import ClientCheckPanel from '@renderer/elements/ClientCheckPanel.vue'
 import ClientPathModal from '@renderer/elements/ClientPathModal.vue'
+import RebornPanel from '@renderer/elements/RebornPanel.vue'
 import ClientsPanel from '@renderer/elements/ClientsPanel.vue'
 import DashboardHeader from '@renderer/blocks/DashboardHeader.vue'
 import DashboardOverviewPanel from '@renderer/elements/DashboardOverviewPanel.vue'
@@ -48,6 +49,7 @@ import { launcherApi } from '@renderer/api/launcherApi'
 import { useLocale } from '@renderer/composables/useLocale'
 import { createAddonListKey } from '@renderer/shared/addonClientLinks'
 import { useClientUpdate } from '@renderer/composables/useClientUpdate'
+import { useReborn } from '@renderer/composables/useReborn'
 import { countClientProblems } from '@renderer/shared/clientPatchFiles'
 import {
 	getActiveClient,
@@ -156,6 +158,7 @@ const addonRemoteErrorCount = computed(
 	() => addonCheckResult.value?.addons.filter((addon) => Boolean(addon.error)).length ?? 0
 )
 const footerStatusTone = computed(() => {
+	if (reborn.busy) return 'neutral'
 	if (error.value || update.value?.status === 'failed') return 'error'
 	if (updating.value) return 'neutral'
 	if (update.value?.status === 'cancelled') return 'warning'
@@ -166,6 +169,7 @@ const footerStatusTone = computed(() => {
 	return 'neutral'
 })
 const footerStatusText = computed(() => {
+	if (reborn.running) return reborn.status
 	if (error.value) return error.value
 	if (updating.value) return updateLabel.value
 	if (clientChecking.value) return t('footer.status.clientChecking')
@@ -221,9 +225,11 @@ const playLabel = computed(() =>
 			: t('game.launch')
 )
 const addonListKey = computed(() => createAddonListKey(settings.value))
-const clientBusy = computed(
+const otherClientBusy = computed(
 	() =>
 		clientChecking.value ||
+		clientClearingCache.value ||
+		appUpdateInstalling.value ||
 		clientManifestLoading.value ||
 		updating.value ||
 		Boolean(detectingClientId.value) ||
@@ -234,6 +240,29 @@ const clientBusy = computed(
 		addonsBusy.value ||
 		gameLaunching.value
 )
+
+const reborn = useReborn({
+	api: () => launcherApi.reborn,
+	currentFolder: () => (activeClient.value?.flavor === 'reborn' ? activeClient.value.path : ''),
+	blocked: () => otherClientBusy.value,
+	apply: async (next) => {
+		if (reborn.setup) activeSection.value = 'dashboard'
+		if (!(await applySettings(next))) await reloadClientState()
+		notice.value = t('reborn.ready')
+	},
+	confirm: (message) => window.confirm(message),
+	t
+})
+const rebornLocked = computed(() => reborn.setup || reborn.busy)
+const clientBusy = computed(() => otherClientBusy.value || rebornLocked.value)
+
+function openReborn() {
+	if (clientBusy.value) return
+	addingClient.value = false
+	error.value = ''
+	notice.value = ''
+	reborn.setSetup(true)
+}
 
 onMounted(async () => {
 	removeClientCheckProgressListener = launcherApi.client.onCheckProgress(
@@ -330,10 +359,7 @@ async function applySettings(next: LauncherSettings): Promise<boolean> {
 	const clientChanged = getClientStateKey(settings.value) !== getClientStateKey(next)
 	if (createAddonListKey(next) !== addonListKey.value) addonCheckResult.value = null
 	settings.value = next
-	if (
-		!legacyPatches.value &&
-		(activeSection.value === 'client' || activeSection.value === 'patch')
-	) {
+	if (!legacyPatches.value && activeSection.value === 'patch') {
 		navigate('dashboard')
 	}
 	if (activeSection.value === 'settings' && patchTypes.value.length === 0) void loadPatchTypes()
@@ -392,6 +418,7 @@ function addClient(flavor: WowFlavor): Promise<void> {
 }
 
 function selectClient(clientId: string): Promise<void> {
+	if (rebornLocked.value) return Promise.resolve()
 	return runAction(
 		'clients.selectError',
 		async () => {
@@ -667,7 +694,8 @@ function continueLaunch(): void {
 }
 
 function launchGame(manual = false, reviewed = false): Promise<void> {
-	if (updating.value || gameLaunching.value || !activeClient.value) return Promise.resolve()
+	if (rebornLocked.value || updating.value || gameLaunching.value || !activeClient.value)
+		return Promise.resolve()
 	const clientId = activeClient.value.id
 	accountModalOpen.value = false
 	return runAction(
@@ -767,6 +795,7 @@ function loadClientManifest(): Promise<void> {
 }
 
 function navigate(section: string): void {
+	if (rebornLocked.value) return
 	activeSection.value = section as LauncherSection
 	error.value = ''
 	notice.value = ''
@@ -784,6 +813,7 @@ async function checkAddons(): Promise<void> {
 }
 
 async function scanAndUpdateAddons(): Promise<void> {
+	if (rebornLocked.value) return
 	await runAddonCheck()
 	if (!settings.value?.autoUpdateAddons || addonUpdateCount.value === 0) return
 
@@ -911,6 +941,7 @@ async function refreshMiningState(): Promise<void> {
 <template>
 	<main class="shell">
 		<DashboardHeader
+			:inert="rebornLocked"
 			:account-label="accountLabel"
 			:account-disabled="!activeClient || gameLaunching || clientSwitching"
 			:github-token-status="githubTokenStatus"
@@ -925,13 +956,14 @@ async function refreshMiningState(): Promise<void> {
 		/>
 
 		<AppSidebar
+			:inert="rebornLocked"
 			:app-info="appInfo"
 			:active-section="activeSection"
 			:legacy-patches="legacyPatches"
 			@navigate="navigate"
 		/>
 
-		<section class="workspace">
+		<section class="workspace" :inert="reborn.setup">
 			<Transition name="section-fade" mode="out-in">
 				<div :key="activeSection" class="workspace-section">
 					<DashboardOverviewPanel
@@ -980,6 +1012,12 @@ async function refreshMiningState(): Promise<void> {
 						@checked="updateAddonCheckResult"
 						@busy="addonsBusy = $event"
 						@open-settings="navigate('settings')"
+					/>
+
+					<RebornPanel
+						v-else-if="activeSection === 'client' && activeClient?.flavor === 'reborn'"
+						v-show="!reborn.setup"
+						:model="reborn"
 					/>
 
 					<ClientCheckPanel
@@ -1052,6 +1090,7 @@ async function refreshMiningState(): Promise<void> {
 							:error="error"
 							:notice="notice"
 							@add="openAddClient"
+							@download-reborn="openReborn"
 							@select="selectClient"
 							@update="updateClient"
 							@detect="detectClientPatchType"
@@ -1105,6 +1144,7 @@ async function refreshMiningState(): Promise<void> {
 		</section>
 
 		<DashboardFooter
+			:inert="rebornLocked"
 			:legacy-patches="legacyPatches"
 			:play-label="playLabel"
 			:accounts-disabled="!activeClient || gameLaunching || clientSwitching"
@@ -1112,7 +1152,7 @@ async function refreshMiningState(): Promise<void> {
 			:checking-client="clientChecking || updating"
 			:checking-addons="addonChecking"
 			:addon-update-count="addonUpdateCount"
-			:can-launch-game="Boolean(wowValidation?.valid) && !updating"
+			:can-launch-game="Boolean(wowValidation?.valid) && !updating && !rebornLocked"
 			:launching-game="gameLaunching"
 			:status-text="footerStatusText"
 			:status-tone="footerStatusTone"
@@ -1155,12 +1195,17 @@ async function refreshMiningState(): Promise<void> {
 			</section>
 		</div>
 
+		<div v-if="reborn.setup" class="modal-overlay">
+			<RebornPanel :model="reborn" />
+		</div>
+
 		<ClientPathModal
-			v-if="firstClient || addingClient"
+			v-else-if="firstClient || addingClient"
 			:first="firstClient"
-			:busy="clientSwitching"
+			:busy="clientBusy"
 			:error="error"
 			@add="addClient"
+			@download-reborn="openReborn"
 			@cancel="addingClient = false"
 		/>
 

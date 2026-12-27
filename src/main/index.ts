@@ -33,6 +33,7 @@ import { unzipToDirectory } from '@main/archive/unzipToDirectory'
 import { createWtfBackupService } from '@main/backup/wtfBackupService'
 import { createFileClientMd5Cache } from '@main/clientPatches/clientMd5Cache'
 import { createClientPatchService } from '@main/clientPatches/clientPatchService'
+import { createRebornService } from '@main/reborn/rebornService'
 import { downloadFile } from '@main/downloads/downloadFile'
 import { fetchJson } from '@main/downloads/fetchJson'
 import { md5File } from '@main/files/md5File'
@@ -79,6 +80,10 @@ import {
 	clientPatchSourceInputSchema,
 	clientPatchTypesResultSchema,
 	clientCheckResultSchema,
+	rebornFolderSchema,
+	rebornInputSchema,
+	rebornProgressSchema,
+	rebornResultSchema,
 	createWtfBackupResultSchema,
 	customAddonsTransferResultSchema,
 	deleteAccountInputSchema,
@@ -143,6 +148,7 @@ const clientPatchService = createClientPatchService(
 const settingsService = createSettingsService(settingsStore, (wowPath) =>
 	clientPatchService.detectPatchListTypeForPath(wowPath)
 )
+const reborn = createRebornService(settingsStore, settingsService, () => app.getPath('userData'))
 const sirusNetwork = createSirusNetwork(githubNetworkService)
 const sirusAddons = createSirusCatalogService(
 	() => app.getPath('userData'),
@@ -334,6 +340,28 @@ function createWindow(): void {
 	})
 
 	mainWindow.removeMenu()
+	mainWindow.on('close', (event) => {
+		if (!reborn.busy) return
+		event.preventDefault()
+		if (
+			dialog.showMessageBoxSync(mainWindow, {
+				type: 'question',
+				title: 'Sirus Reborn',
+				message:
+					'Остановить операцию Reborn и закрыть лаунчер? Загрузку можно продолжить в той же папке.',
+				buttons: ['Продолжить работу', 'Остановить и закрыть'],
+				cancelId: 0,
+				defaultId: 0
+			}) === 1
+		) {
+			reborn.cancel()
+			const waiting = setInterval(() => {
+				if (reborn.busy && !mainWindow.isDestroyed()) return
+				clearInterval(waiting)
+				if (!mainWindow.isDestroyed()) mainWindow.close()
+			}, 100)
+		}
+	})
 
 	mainWindow.on('ready-to-show', () => {
 		mainWindow.show()
@@ -681,6 +709,48 @@ function registerIpcHandlers(): void {
 	)
 
 	registerIpcHandler(
+		ipcChannels.reborn.chooseFolder,
+		voidInputSchema,
+		rebornFolderSchema,
+		async (_, event) => {
+			const path = await pickOpenPath(event.sender, {
+				title: 'Папка для установки или проверки Sirus Reborn',
+				properties: ['openDirectory', 'createDirectory']
+			})
+			return path ? reborn.chooseFolder(path) : null
+		}
+	)
+	registerIpcHandler(
+		ipcChannels.reborn.chooseTools,
+		voidInputSchema,
+		rebornFolderSchema,
+		async (_, event) => {
+			const path = await pickOpenPath(event.sender, {
+				title: 'Папка официального Sirus Launcher',
+				properties: ['openDirectory']
+			})
+			return path ? reborn.chooseTools(path) : null
+		}
+	)
+	registerIpcHandler(
+		ipcChannels.reborn.run,
+		rebornInputSchema,
+		rebornResultSchema,
+		(input, event) =>
+			reborn.run(input, (progress) =>
+				sendProgress(
+					ipcChannels.progress.reborn,
+					event.sender,
+					rebornProgressSchema.parse(progress)
+				)
+			)
+	)
+	registerIpcHandler(ipcChannels.reborn.cancel, voidInputSchema, voidOutputSchema, async () => {
+		reborn.cancel()
+		return undefined
+	})
+
+	registerIpcHandler(
 		ipcChannels.client.list,
 		clientPatchSourceInputSchema,
 		clientPatchManifestResultSchema,
@@ -912,7 +982,7 @@ function registerIpcHandlers(): void {
 		ipcChannels.wow.launchGame,
 		gameLaunchInputSchema,
 		gameLaunchResultSchema,
-		async (input) => gameLaunchService.launch(input)
+		async (input) => reborn.withLaunch(() => gameLaunchService.launch(input))
 	)
 }
 

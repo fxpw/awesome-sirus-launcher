@@ -37,7 +37,7 @@ const navItems = [
 	{ id: 'thanks', label: 'nav.thanks', icon: HandHeart }
 ] as const
 const visibleItems = computed(() =>
-	navItems.filter((item) => props.legacyPatches || (item.id !== 'client' && item.id !== 'patch'))
+	navItems.filter((item) => props.legacyPatches || item.id !== 'patch')
 )
 </script>
 

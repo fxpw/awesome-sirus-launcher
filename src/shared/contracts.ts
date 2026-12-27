@@ -51,6 +51,12 @@ export const ipcChannels = {
 		install: 'fps-patch:install',
 		delete: 'fps-patch:delete'
 	},
+	reborn: {
+		chooseFolder: 'reborn:choose-folder',
+		chooseTools: 'reborn:choose-tools',
+		run: 'reborn:run',
+		cancel: 'reborn:cancel'
+	},
 	client: {
 		list: 'client:list',
 		check: 'client:check',
@@ -76,6 +82,7 @@ export const ipcChannels = {
 		setClients: 'addons:set-clients'
 	},
 	progress: {
+		reborn: 'progress:reborn',
 		clientCheck: 'progress:client-check',
 		clientUpdate: 'progress:client-update',
 		addons: 'progress:addons'
@@ -108,6 +115,29 @@ export const clientPatchListSourceUrls = [
 ] as const
 
 export const defaultClientPatchListType = 'LIVE'
+
+export interface RebornInput {
+	folder: string
+	action: 'check' | 'update'
+}
+
+export interface RebornProgress {
+	phase: 'checking' | 'downloading' | 'verifying' | 'binaries' | 'casc' | 'installing'
+	file: string
+	done: number
+	total: number
+}
+
+export interface RebornResult {
+	folder: string
+	sequence: number | null
+	needed: string[]
+	updated: string[]
+	settings?: LauncherSettings
+	cancelled: boolean
+	needsTools: boolean
+	partialCheck?: boolean
+}
 
 export interface AppInfo {
 	name: string
@@ -701,6 +731,13 @@ export interface LauncherApi {
 		getStatus(): Promise<FpsPatchStatus>
 		install(): Promise<FpsPatchInstallResult>
 		delete(): Promise<FpsPatchDeleteResult>
+	}
+	reborn: {
+		chooseFolder(): Promise<string | null>
+		chooseTools(): Promise<string | null>
+		run(input: RebornInput): Promise<RebornResult>
+		cancel(): Promise<void>
+		onProgress(listener: (event: RebornProgress) => void): () => void
 	}
 	client: {
 		list(input?: ClientPatchSourceInput): Promise<ClientPatchManifestResult>

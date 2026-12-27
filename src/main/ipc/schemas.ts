@@ -82,6 +82,35 @@ export const launcherSettingsSchema = z.object({
 	addonSourcePaths: z.array(z.string())
 })
 
+const rebornPathSchema = z
+	.string()
+	.min(1)
+	.max(32767)
+	.refine((path) => !path.includes('\0'))
+export const rebornFolderSchema = rebornPathSchema.nullable()
+export const rebornInputSchema = z
+	.object({
+		folder: rebornPathSchema,
+		action: z.enum(['check', 'update'])
+	})
+	.strict()
+export const rebornResultSchema = z.object({
+	folder: rebornPathSchema,
+	sequence: z.number().int().positive().nullable(),
+	needed: z.array(z.string()),
+	updated: z.array(z.string()),
+	cancelled: z.boolean(),
+	needsTools: z.boolean(),
+	partialCheck: z.boolean().optional(),
+	settings: launcherSettingsSchema.optional()
+})
+export const rebornProgressSchema = z.object({
+	phase: z.enum(['checking', 'downloading', 'verifying', 'binaries', 'casc', 'installing']),
+	file: z.string(),
+	done: z.number().nonnegative(),
+	total: z.number().nonnegative()
+})
+
 const clientIdSchema = z.string().trim().min(1, 'Не выбран клиент')
 const clientPatchListTypeInputSchema = z
 	.string()

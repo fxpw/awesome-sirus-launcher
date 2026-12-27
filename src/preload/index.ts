@@ -80,6 +80,18 @@ const api: LauncherApi = {
 		install: () => ipcRenderer.invoke(ipcChannels.fpsPatch.install),
 		delete: () => ipcRenderer.invoke(ipcChannels.fpsPatch.delete)
 	},
+	reborn: {
+		chooseFolder: () => ipcRenderer.invoke(ipcChannels.reborn.chooseFolder),
+		chooseTools: () => ipcRenderer.invoke(ipcChannels.reborn.chooseTools),
+		run: (input) => ipcRenderer.invoke(ipcChannels.reborn.run, input),
+		cancel: () => ipcRenderer.invoke(ipcChannels.reborn.cancel),
+		onProgress(listener) {
+			const wrapped = (_event: unknown, progress: Parameters<typeof listener>[0]) =>
+				listener(progress)
+			ipcRenderer.on(ipcChannels.progress.reborn, wrapped)
+			return () => ipcRenderer.removeListener(ipcChannels.progress.reborn, wrapped)
+		}
+	},
 	client: {
 		list: (input?: ClientPatchSourceInput) =>
 			ipcRenderer.invoke(ipcChannels.client.list, input),
