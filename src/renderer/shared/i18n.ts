@@ -67,11 +67,17 @@ export const messages = {
 		'clientPathModal.eyebrow': 'Первый запуск',
 		'clientPathModal.title': 'Укажи папку клиента WoW',
 		'clientPathModal.description':
-			'Путь нужен для запуска игры, проверки клиента, FPS-патча, аддонов, аккаунтов и WTF-бекапов.',
+			'Выбери папку 3.3.5 с run.exe и каталогами Data, Interface и WTF.',
+		'clientPathModal.reborn':
+			'Выбери папку Reborn с Wow-64.exe или Wow-64-dev.exe и каталогами Data, Interface и WTF.',
+		'clientPathModal.cancel': 'Отмена',
+		'addons.reborn':
+			'Каталог Reborn включает предварительные версии аддонов независимо от настроек обновления лаунчера.',
+		'addonLinks.reborn': 'Для Reborn лаунчер использует отдельную папку {path}.',
 		'clientPathModal.add': 'Выбрать папку клиента',
 		'addons.title': 'Аддоны',
 		'addons.description':
-			'Каталог аддонов из сообщества, Sirus и пользовательских GitHub-ссылок.',
+			'Аддоны для 3.3.5 от сообщества и Sirus. Свои аддоны можно добавить по ссылке на GitHub.',
 		'addons.load': 'Загрузить',
 		'addons.loading': 'Загрузка...',
 		'addons.loaded': 'Каталог аддонов загружен',
@@ -307,7 +313,10 @@ export const messages = {
 		'wow.validateError': 'Не удалось проверить путь',
 		'clients.title': 'Клиенты WoW',
 		'clients.description':
-			'Активный клиент используется для запуска игры, проверки файлов, FPS-патча, аддонов и бекапов WTF.',
+			'Редакция определяет каталог аддонов. Проверка файлов и FPS-патч доступны только в 3.3.5.',
+		'clients.flavor': 'Редакция',
+		'clients.changeFlavor':
+			'Сменить редакцию клиента «{name}»? Установленные аддоны и ссылки на общие папки сохранятся. Проверь их перед установкой аддонов другой редакции.',
 		'clients.add': 'Добавить клиент',
 		'clients.active': 'Активный',
 		'clients.activate': 'Активировать',
@@ -673,10 +682,17 @@ export const messages = {
 		'clientPathModal.eyebrow': 'First launch',
 		'clientPathModal.title': 'Choose the WoW client folder',
 		'clientPathModal.description':
-			'This path is used to launch the game, check the client, FPS patch, addons, accounts, and WTF backups.',
+			'Choose the 3.3.5 folder containing run.exe, Data, Interface and WTF.',
+		'clientPathModal.reborn':
+			'Choose the Reborn folder containing Wow-64.exe or Wow-64-dev.exe, Data, Interface and WTF.',
+		'clientPathModal.cancel': 'Cancel',
+		'addons.reborn':
+			'The Reborn catalog includes addon pre-releases regardless of the launcher’s update settings.',
+		'addonLinks.reborn': 'The launcher stores Reborn addons in a separate folder at {path}.',
 		'clientPathModal.add': 'Choose client folder',
 		'addons.title': 'Addons',
-		'addons.description': 'Addon catalog from community, Sirus, and custom GitHub links.',
+		'addons.description':
+			'Community and Sirus addons for 3.3.5. You can add your own addons with a GitHub link.',
 		'addons.load': 'Load',
 		'addons.loading': 'Loading...',
 		'addons.loaded': 'Addon catalog loaded',
@@ -911,7 +927,10 @@ export const messages = {
 		'wow.validateError': 'Could not validate path',
 		'clients.title': 'WoW clients',
 		'clients.description':
-			'The active client is used for game launch, file check, FPS patch, addons, and WTF backups.',
+			'The edition determines the addon catalog. File checks and the FPS patch are available only for 3.3.5.',
+		'clients.flavor': 'Edition',
+		'clients.changeFlavor':
+			'Change the edition of “{name}”? Existing addons and links to shared folders will remain in place. Check them before installing addons for the new edition.',
 		'clients.add': 'Add client',
 		'clients.active': 'Active',
 		'clients.activate': 'Activate',

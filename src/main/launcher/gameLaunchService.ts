@@ -1,5 +1,6 @@
 import { dirname } from 'node:path'
-import type { GameLaunchResult, GameLaunchInput } from '@shared/contracts'
+import type { GameLaunchResult, GameLaunchInput, WowFlavor } from '@shared/contracts'
+import { getActiveWowFlavor } from '@core/settings/launcherSettings'
 import { validateWowPath } from '@core/wow/wowPaths'
 import type { SettingsStore } from '@main/settings/fileSettingsStore'
 
@@ -7,7 +8,8 @@ export type LaunchProcess = (executablePath: string, cwd: string, args: string[]
 export type BeforeGameLaunch = (
 	wowPath: string,
 	clientId: string,
-	manual: boolean
+	manual: boolean,
+	flavor: WowFlavor
 ) => Promise<void | string[][]>
 
 export interface GameLaunchService {
@@ -35,7 +37,8 @@ export function createGameLaunchService(
 		const settings = await settingsStore.get()
 		if (!settings.wowPath) throw new Error('Сначала выберите папку WoW')
 
-		const validation = validateWowPath(settings.wowPath)
+		const flavor = getActiveWowFlavor(settings)
+		const validation = validateWowPath(settings.wowPath, flavor)
 		if (!validation.valid) {
 			throw new Error(`Клиент WoW не готов: ${validation.missing.join(', ')}`)
 		}
@@ -45,7 +48,8 @@ export function createGameLaunchService(
 		const launches = (await beforeLaunch(
 			settings.wowPath,
 			settings.activeClientId,
-			input?.manual === true
+			input?.manual === true,
+			flavor
 		)) ?? [[]]
 		for (const [i, args] of launches.entries()) {
 			try {

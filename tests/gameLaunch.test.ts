@@ -8,6 +8,37 @@ import type { SettingsStore } from '../src/main/settings/fileSettingsStore'
 import type { LauncherSettings } from '../src/shared/contracts'
 
 describe('game launch service', () => {
+	it('resolves Reborn executables without falling back to the classic launcher', async () => {
+		const wowPath = await mkdtemp(join(tmpdir(), 'sirus-game-reborn-'))
+		for (const dir of ['WTF', 'Data', 'Interface']) await mkdir(join(wowPath, dir))
+		await writeFile(join(wowPath, 'run.exe'), '')
+		const launched: string[] = []
+		const service = createGameLaunchService(
+			createMemorySettingsStore({
+				wowPath,
+				activeClientId: 'new',
+				clients: [
+					{
+						id: 'new',
+						name: 'Reborn',
+						path: wowPath,
+						flavor: 'reborn',
+						patchListType: ''
+					}
+				]
+			}),
+			async (exe) => {
+				launched.push(exe)
+			}
+		)
+		await expect(service.launch()).rejects.toThrow('Wow-64')
+		await writeFile(join(wowPath, 'Wow-64-dev.exe'), '')
+		await service.launch()
+		await writeFile(join(wowPath, 'Wow-64.exe'), '')
+		await service.launch()
+		expect(launched).toEqual([join(wowPath, 'Wow-64-dev.exe'), join(wowPath, 'Wow-64.exe')])
+	})
+
 	it('launches validated run.exe from the selected wow path', async () => {
 		const root = await mkdtemp(join(tmpdir(), 'sirus-game-launch-'))
 		const wowPath = join(root, 'wow')

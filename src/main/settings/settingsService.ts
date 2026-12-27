@@ -1,18 +1,20 @@
 import { randomBytes } from 'node:crypto'
 import { mkdir, readdir, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import type { LauncherSettings } from '@shared/contracts'
+import type { LauncherSettings, UpdateWowClientInput, WowFlavor } from '@shared/contracts'
 import {
 	addWowClient,
 	applyLauncherSettingsPatch,
 	createWowClientId,
-	findWowClientByPath
+	findWowClientByPath,
+	updateWowClient
 } from '@core/settings/launcherSettings'
 import { validateWowPath } from '@core/wow/wowPaths'
 import type { SettingsStore } from '@main/settings/fileSettingsStore'
 
 export interface SettingsService {
-	addClient(wowPath: string): Promise<LauncherSettings>
+	addClient(wowPath: string, flavor?: WowFlavor): Promise<LauncherSettings>
+	updateClient(input: UpdateWowClientInput): Promise<LauncherSettings>
 	setAddonStorePath(storePath: string): Promise<LauncherSettings>
 }
 
@@ -21,21 +23,31 @@ export function createSettingsService(
 	detectPatchListType: (wowPath: string) => Promise<string>
 ): SettingsService {
 	return {
-		async addClient(wowPath) {
-			const validation = validateWowPath(wowPath)
-			if (!validation.valid) {
-				throw new Error(
-					`Папка не похожа на клиент Sirus: нет ${validation.missing.join(', ')}`
-				)
+		async addClient(wowPath, flavor) {
+			const registered = findWowClientByPath(await settingsStore.get(), wowPath)
+			if (registered && flavor && flavor !== (registered.flavor ?? '335')) {
+				throw new Error('Эта папка уже добавлена. Измените редакцию в настройках клиента.')
 			}
-
-			const registered = findWowClientByPath(await settingsStore.get(), validation.wowPath)
-			const patchListType = registered ? '' : await detectPatchListType(validation.wowPath)
+			const validation = requireWowPath(wowPath, flavor ?? registered?.flavor)
+			const patchListType =
+				registered || flavor === 'reborn'
+					? ''
+					: await detectPatchListType(validation.wowPath)
 			const id = createWowClientId(validation.wowPath, randomBytes(3).toString('hex'))
 
 			return settingsStore.update((settings) =>
-				addWowClient(settings, { id, path: validation.wowPath, patchListType })
+				addWowClient(settings, { id, path: validation.wowPath, patchListType, flavor })
 			)
+		},
+		async updateClient(input) {
+			return settingsStore.update((settings) => {
+				const next = updateWowClient(settings, input)
+				if (input.flavor) {
+					const client = next.clients.find((item) => item.id === input.clientId)!
+					requireWowPath(client.path, input.flavor)
+				}
+				return next
+			})
 		},
 		async setAddonStorePath(storePath) {
 			const current = await settingsStore.get()
@@ -59,6 +71,14 @@ export function createSettingsService(
 }
 
 export const addonStoreMarkerName = '.awesome-sirus-launcher-store'
+
+export function requireWowPath(wowPath: string, flavor?: WowFlavor) {
+	const validation = validateWowPath(wowPath, flavor)
+	if (!validation.valid) {
+		throw new Error(`Папка не похожа на клиент Sirus: нет ${validation.missing.join(', ')}`)
+	}
+	return validation
+}
 
 async function readStoreEntries(storePath: string): Promise<string[]> {
 	try {

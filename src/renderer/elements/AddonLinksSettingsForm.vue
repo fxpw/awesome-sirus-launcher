@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { FolderOpen, Plus, X } from '@lucide/vue'
 import type { LauncherSettings } from '@shared/contracts'
 import { launcherApi } from '@renderer/api/launcherApi'
@@ -9,6 +9,8 @@ import TextField from '@renderer/components/TextField.vue'
 import ToggleField from '@renderer/components/ToggleField.vue'
 import { useLocale } from '@renderer/composables/useLocale'
 import { getUserErrorMessage } from '@renderer/shared/errors'
+import { getActiveClient } from '@renderer/shared/clients'
+import { resolveAddonStorePath } from '@shared/addons/storePath'
 
 const props = defineProps<{
 	settings: LauncherSettings
@@ -19,6 +21,7 @@ const emit = defineEmits<{
 }>()
 
 const { t } = useLocale()
+const reborn = computed(() => getActiveClient(props.settings)?.flavor === 'reborn')
 const busy = ref(false)
 const error = ref('')
 
@@ -90,7 +93,14 @@ async function removeSourcePath(path: string): Promise<void> {
 				</div>
 			</div>
 
-			<div class="addon-sources">
+			<p v-if="reborn" class="path-hint">
+				{{
+					t('addonLinks.reborn', {
+						path: resolveAddonStorePath(settings.addonStorePath, 'reborn')
+					})
+				}}
+			</p>
+			<div v-else class="addon-sources">
 				<div class="panel-heading">
 					<div>
 						<h4>{{ t('addonLinks.sources.title') }}</h4>

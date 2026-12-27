@@ -1,9 +1,18 @@
 import { existsSync } from 'node:fs'
-import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
-import { join, resolve } from 'node:path'
+import { cp, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises'
+import { basename, join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
 import addonCatalog from '@shared/addons/addonCatalog.json'
+import rebornCatalog from '@shared/addons/rebornCatalog.json'
+import { resolveAddonStorePath } from '@shared/addons/storePath'
 import bundled from '@shared/addons/sirusCatalog.json'
+import { getActiveWowFlavor } from '@core/settings/launcherSettings'
+import {
+	checkAddonStore,
+	getStorePath,
+	matchesActiveClient,
+	validateStoreClients
+} from './addonStore'
 import {
 	auctionatorWarning,
 	innkAuctionatorId,
@@ -89,11 +98,12 @@ type AddonProgressHandler = (progress: AddonProgress) => void
 
 interface AddonOperation {
 	sirusFallback: boolean
-	saveFolders: Awaited<ReturnType<typeof getSirusPackages>>
+	saveFolders?: Awaited<ReturnType<typeof getSirusPackages>>
 	settings: LauncherSettings
 	entries: AddonCatalogEntry[]
 	ready: Set<string>
 	getToken(): Promise<string | undefined>
+	getToc(url: string): Promise<string>
 }
 
 interface ClientAddons {
@@ -140,7 +150,34 @@ export function createAddonService(
 	}
 
 	async function startOperation(refresh = false): Promise<AddonOperation> {
-		const settings = await settingsStore.get()
+		const settings = structuredClone(await settingsStore.get())
+		await checkAddonStore(settings)
+		let token: Promise<string | undefined> | undefined
+		const getToken = () => (token ??= secretStore.get('github-token'))
+		// Check, download and verify the same release even if the branch changes mid-update.
+		const tocs = new Map<string, Promise<string>>()
+		const operation = {
+			settings,
+			ready: new Set<string>(),
+			getToken,
+			getToc(url: string) {
+				let request = tocs.get(url)
+				if (!request) {
+					request = getToken()
+						.then((token) => fetchText(url, { token }))
+						.then(normalizeToc)
+					tocs.set(url, request)
+				}
+				return request
+			}
+		}
+		if (getActiveWowFlavor(settings) === 'reborn') {
+			return {
+				...operation,
+				entries: (rebornCatalog as AddonCatalogFile).addons,
+				sirusFallback: false
+			}
+		}
 		const catalog = (await sirus?.get(refresh)) ?? {
 			entries: parseSirusCatalog(bundled),
 			fallback: true
@@ -152,14 +189,11 @@ export function createAddonService(
 			...mergeCatalog((addonCatalog as AddonCatalogFile).addons, official),
 			...(await readCustomAddons())
 		]
-		let token: Promise<string | undefined> | undefined
 		return {
-			settings,
+			...operation,
 			entries,
 			sirusFallback: catalog.fallback,
-			saveFolders,
-			ready: new Set(),
-			getToken: () => (token ??= secretStore.get('github-token'))
+			saveFolders
 		}
 	}
 
@@ -199,18 +233,20 @@ export function createAddonService(
 		}
 	}
 
-	async function buildInstallArchiveUrl(
+	async function resolveInstallArchive(
 		entry: AddonCatalogEntry,
 		repo: string,
-		token?: string
-	): Promise<string> {
+		operation: AddonOperation
+	): Promise<{ url: string; toc?: string }> {
 		let archiveUrl = entry.archiveUrl
-		if (!archiveUrl) return buildGitHubSourceZipUrl({ repo, ref: entry.branch })
+		if (!archiveUrl) return { url: buildGitHubSourceZipUrl({ repo, ref: entry.branch }) }
 
+		let toc: string | undefined
 		if (archiveUrl.includes('{version}')) {
 			if (!entry.versionUrl)
 				throw new Error('У аддона нет источника версии для загрузки релиза')
-			const version = parseTocVersion(await fetchText(entry.versionUrl, { token }))
+			toc = await operation.getToc(entry.versionUrl)
+			const version = parseTocVersion(toc)
 			if (!version) throw new Error('Не удалось определить версию аддона для загрузки релиза')
 			archiveUrl = archiveUrl.replaceAll('{version}', encodeURIComponent(version))
 		}
@@ -229,7 +265,7 @@ export function createAddonService(
 			)
 		}
 
-		return url.href
+		return { url: url.href, toc }
 	}
 
 	async function install(
@@ -248,9 +284,9 @@ export function createAddonService(
 
 		const view = await readAddonView(current.settings)
 		const targetRoot = view.storePath || requireWowAddonsPath(current.settings)
-		const linkClients = view.storePath
-			? selectInstallClients(current.settings, input.clientIds)
-			: []
+		const selectedClients = selectInstallClients(current.settings, input.clientIds)
+		const linkClients = view.storePath ? selectedClients : []
+		if (view.storePath) validateStoreClients(current.settings, linkClients)
 
 		ensureSupportedClients(
 			entry,
@@ -296,15 +332,17 @@ export function createAddonService(
 
 		try {
 			reportAddonProgress(onProgress, progressState, entry, 'preparing')
+			let releaseToc: string | undefined
 			if (entry.sirus) {
 				if (!sirus) throw new Error('Загрузка Sirus недоступна')
 				reportAddonProgress(onProgress, progressState, entry, 'downloading')
 				await sirus.download(entry.repo, archivePath)
 			} else {
 				const token = await current.getToken()
-				const zipUrl = await buildInstallArchiveUrl(entry, entry.repo, token)
+				const archive = await resolveInstallArchive(entry, entry.repo, current)
+				releaseToc = archive.toc
 				reportAddonProgress(onProgress, progressState, entry, 'downloading')
-				await downloadFile(zipUrl, archivePath, { token })
+				await downloadFile(archive.url, archivePath, { token })
 			}
 			reportAddonProgress(onProgress, progressState, entry, 'extracting')
 			await unzipToDirectory(archivePath, unpackPath)
@@ -313,8 +351,27 @@ export function createAddonService(
 			const installedFolders: string[] = []
 			const skippedGitFolders: string[] = []
 			reportAddonProgress(onProgress, progressState, entry, 'installing')
+			if (view.storePath) validateStoreClients(current.settings, connectedClients)
 
-			if (entry.sirus || entry.id === innkAuctionatorId) {
+			if (getActiveWowFlavor(current.settings) === 'reborn') {
+				const folders = addonDirs.map((dir) => basename(dir))
+				const versionFolder = entry.versionFolder ?? entry.folders[0]
+				const dir = addonDirs[folders.indexOf(versionFolder)]
+				const toc = dir && join(dir, entry.versionFile ?? `${versionFolder}.toc`)
+				if (
+					!toc ||
+					!existsSync(toc) ||
+					!releaseToc ||
+					folders.length !== entry.folders.length ||
+					!entry.folders.every((folder) => folders.includes(folder)) ||
+					normalizeToc(await readFile(toc, 'utf8')) !== releaseToc
+				) {
+					throw new Error('Состав или версия архива Reborn не соответствует релизу')
+				}
+				await checkAddonStore(current.settings, true)
+				await replacePackage(targetRoot, addonDirs, folders, async () => {})
+				installedFolders.push(...folders)
+			} else if (entry.sirus || entry.id === innkAuctionatorId) {
 				const folders = entry.sirus
 					? await validateSirusPackage(entry, addonDirs, targetRoot, current.entries)
 					: ['Auctionator']
@@ -327,7 +384,7 @@ export function createAddonService(
 				)
 					throw new Error('Не удалось подтвердить сборку Auctionator от InnK')
 				await replacePackage(targetRoot, addonDirs, folders, async () => {
-					if (entry.sirus) await current.saveFolders(entry, folders)
+					if (entry.sirus) await current.saveFolders?.(entry, folders)
 				})
 				installedFolders.push(...folders)
 			} else {
@@ -394,7 +451,9 @@ export function createAddonService(
 	): Promise<void> {
 		for (const requiredId of entry.requires ?? []) {
 			const required = operation.entries.find((addon) => addon.id === requiredId)
-			if (!required || chain.includes(required.id)) continue
+			if (!required) throw new Error(`Для этого клиента недоступна зависимость ${requiredId}`)
+			if (chain.includes(required.id)) continue
+			ensureSupportedClients(required, clients)
 
 			if (!operation.ready.has(required.id)) {
 				const { status } = await summarizeAddon(
@@ -443,6 +502,7 @@ export function createAddonService(
 
 		const view = await readAddonView(operation.settings)
 		const addonsRoot = view.storePath || requireWowAddonsPath(operation.settings)
+		if (view.storePath) validateStoreClients(operation.settings, [])
 		const summary = await summarizeAddon(entry, operation, view, false)
 		if (summary.switchSource) throw new Error('Выберите установленную сборку аддона')
 		const folders = getAddonFolderNames(entry)
@@ -485,7 +545,9 @@ export function createAddonService(
 		if (!getStorePath(settings)) {
 			throw new Error('Включите установку аддонов через junction в настройках')
 		}
-		const desiredIds = new Set(resolveClients(settings, input.clientIds).map(({ id }) => id))
+		const desired = resolveClients(settings, input.clientIds)
+		validateStoreClients(settings, desired)
+		const desiredIds = new Set(desired.map(({ id }) => id))
 
 		const view = await readAddonView(settings)
 		const local = isLocalAddonId(input.addonId)
@@ -496,10 +558,7 @@ export function createAddonService(
 		const entry = local?.entry ?? operation.entries.find((addon) => addon.id === input.addonId)
 		if (!entry) throw new Error('Аддон не найден в каталоге')
 
-		ensureSupportedClients(
-			entry,
-			settings.clients.filter((x) => desiredIds.has(x.id))
-		)
+		ensureSupportedClients(entry, desired)
 		if (!local && (await summarizeAddon(entry, operation, view, false)).switchSource)
 			throw new Error('Выберите установленную сборку аддона')
 		const targets = local
@@ -672,7 +731,14 @@ export function createAddonService(
 		}
 	}
 
+	async function requireCustomCatalog() {
+		if (getActiveWowFlavor(await settingsStore.get()) === 'reborn') {
+			throw new Error('Для Reborn доступны только аддоны из каталога Reborn')
+		}
+	}
+
 	async function addCustom(input: AddCustomAddonInput): Promise<AddonsListResult> {
+		await requireCustomCatalog()
 		const custom = await readCustomAddons()
 		custom.push(createCustomAddonEntry(input, custom.length + 1))
 		await writeCustomAddons(custom)
@@ -680,6 +746,7 @@ export function createAddonService(
 	}
 
 	async function exportCustom(filePath: string): Promise<CustomAddonsTransferResult> {
+		await requireCustomCatalog()
 		const custom = await readCustomAddons()
 		const payload = {
 			version: 1,
@@ -697,6 +764,7 @@ export function createAddonService(
 	}
 
 	async function importCustom(filePath: string): Promise<CustomAddonsTransferResult> {
+		await requireCustomCatalog()
 		const imported = normalizeImportedCustomAddons(JSON.parse(await readFile(filePath, 'utf8')))
 		const current = await readCustomAddons()
 		const next = renumberCustomAddons(mergeCustomAddons(current, imported))
@@ -781,9 +849,7 @@ export function createAddonService(
 				}
 			}
 			if (checkRemote && !switchSource && entry.versionUrl) {
-				remoteVersion = parseTocVersion(
-					await fetchText(entry.versionUrl, { token: await operation.getToken() })
-				)
+				remoteVersion = parseTocVersion(await operation.getToc(entry.versionUrl))
 			}
 		} catch (err) {
 			error = err instanceof Error ? err.message : 'Не удалось проверить аддон'
@@ -834,10 +900,13 @@ export function createAddonService(
 	}
 
 	return {
-		info: async (input: AddonActionInput) => sirus?.info(input.addonId) ?? '',
+		info: async (input: AddonActionInput) => {
+			if (getActiveWowFlavor(await settingsStore.get()) === 'reborn') return ''
+			return sirus?.info(input.addonId) ?? ''
+		},
 		compatibility: async () => {
 			const settings = await settingsStore.get()
-			if (!settings.wowPath) return []
+			if (!settings.wowPath || getActiveWowFlavor(settings) === 'reborn') return []
 			const toc = await readPrimaryToc(
 				getWowPaths(settings.wowPath).addonsPath,
 				'Auctionator'
@@ -860,6 +929,10 @@ export function createAddonService(
 		importCustom,
 		setClients
 	}
+}
+
+function normalizeToc(text: string): string {
+	return text.replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n')
 }
 
 function getStatus(input: {
@@ -915,23 +988,19 @@ function ensureSupportedClients(entry: AddonCatalogEntry, clients: WowClient[]) 
 		throw new Error(entry.name + ' поддерживает только Dragonflight UI')
 }
 
-function getStorePath(settings: LauncherSettings): string {
-	return settings.addonLinksEnabled ? settings.addonStorePath : ''
-}
-
 function isLocalAddonId(addonId: string): boolean {
 	return addonId.startsWith('local:')
 }
 
 function requireWowAddonsPath(settings: LauncherSettings): string {
-	const validation = validateWowPath(settings.wowPath)
+	const validation = validateWowPath(settings.wowPath, getActiveWowFlavor(settings))
 	if (!validation.valid) throw new Error('Сначала укажи корректную папку WoW')
 	return validation.addonsPath
 }
 
 function getInstalledRoot(settings: LauncherSettings, view: AddonView): string {
 	if (view.storePath) return view.storePath
-	const validation = validateWowPath(settings.wowPath)
+	const validation = validateWowPath(settings.wowPath, getActiveWowFlavor(settings))
 	return validation.valid ? validation.addonsPath : ''
 }
 
@@ -939,6 +1008,9 @@ function resolveClients(settings: LauncherSettings, clientIds: string[]): WowCli
 	return clientIds.map((clientId) => {
 		const client = settings.clients.find((item) => item.id === clientId)
 		if (!client) throw new Error('Клиент не найден')
+		if (!matchesActiveClient(settings, client)) {
+			throw new Error('Нельзя подключать одну сборку аддона к разным версиям игры')
+		}
 		return client
 	})
 }
@@ -960,7 +1032,11 @@ async function readAddonView(settings: LauncherSettings): Promise<AddonView> {
 		}
 	}
 
-	const clients = await Promise.all(settings.clients.map(readClientAddons))
+	const clients = await Promise.all(
+		settings.clients
+			.filter((client) => matchesActiveClient(settings, client))
+			.map(readClientAddons)
+	)
 	return {
 		storePath,
 		clients,
@@ -971,7 +1047,7 @@ async function readAddonView(settings: LauncherSettings): Promise<AddonView> {
 }
 
 async function readClientAddons(client: WowClient): Promise<ClientAddons> {
-	const validation = validateWowPath(client.path)
+	const validation = validateWowPath(client.path, client.flavor)
 	if (!validation.valid) return { client, folders: new Map() }
 
 	return {
@@ -1044,15 +1120,31 @@ async function unlinkClient(
 }
 
 async function loadLocalAddons(settings: LauncherSettings, view: AddonView): Promise<LocalAddon[]> {
+	if (getActiveWowFlavor(settings) === 'reborn') return []
 	const roots = collectLocalSourceRoots(settings, view)
-	const scans = await Promise.all(roots.map(scanAddonDirs))
+	const rebornStore = resolveAddonStorePath(settings.addonStorePath, 'reborn')
+	const scans = await Promise.all(
+		roots.map(async (root) => {
+			// A user-selected junction can point into a store even when its own name is unrelated.
+			const target = await realpath(root).catch(() => '')
+			if (
+				!target ||
+				isPathInside(target, rebornStore) ||
+				isPathInside(target, view.storePath)
+			)
+				return []
+			return scanAddonDirs(root)
+		})
+	)
 	const claimed = new Set<string>()
 	const local: LocalAddon[] = []
 
 	roots.forEach((root, index) => {
 		const dirs = scans[index].filter(
 			(dir) =>
-				!claimed.has(toComparablePath(dir.path)) && !isPathInside(dir.path, view.storePath)
+				!claimed.has(toComparablePath(dir.path)) &&
+				!isPathInside(dir.path, view.storePath) &&
+				!isPathInside(dir.path, rebornStore)
 		)
 		for (const group of groupLocalAddonDirs(root, hasGitFolder(root), dirs)) {
 			const addon = createLocalAddon(group.root, group.dirs)
@@ -1067,7 +1159,11 @@ async function loadLocalAddons(settings: LauncherSettings, view: AddonView): Pro
 
 function collectLocalSourceRoots(settings: LauncherSettings, view: AddonView): string[] {
 	const explicitRoots = settings.addonSourcePaths
-	const blockedPaths = [view.storePath, ...settings.clients.map((client) => client.path)]
+	const blockedPaths = [
+		view.storePath,
+		resolveAddonStorePath(settings.addonStorePath, 'reborn'),
+		...settings.clients.map((client) => client.path)
+	]
 	const knownGitDirs = new Map<string, boolean>()
 	const hasGit = (dirPath: string) => {
 		const key = toComparablePath(dirPath)
@@ -1080,7 +1176,9 @@ function collectLocalSourceRoots(settings: LauncherSettings, view: AddonView): s
 		for (const folder of folders.values()) {
 			if (folder.kind !== 'link' || !folder.target || !folder.targetExists) continue
 			if (
-				[view.storePath, ...explicitRoots].some((root) => isPathInside(folder.target, root))
+				[...blockedPaths, ...explicitRoots].some((root) =>
+					isPathInside(folder.target, root)
+				)
 			) {
 				continue
 			}

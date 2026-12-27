@@ -13,7 +13,7 @@ import {
 	getReplaceClientIds,
 	type AddonClientsDialogMode
 } from '@renderer/shared/addonClientLinks'
-import { getPatchTypeLabel } from '@renderer/shared/clients'
+import { getClientLabel } from '@renderer/shared/clients'
 
 const props = defineProps<{
 	addon: AddonSummary
@@ -57,7 +57,7 @@ const rows = computed(() =>
 			state,
 			label: t(getClientLinkStateLabelKey(state)),
 			tone: getClientLinkStateTone(state),
-			patchType: getPatchTypeLabel(client.patchListType, t),
+			patchType: getClientLabel(client, t),
 			checked: selected.value.includes(client.id),
 			disabled: state === 'unavailable'
 		}

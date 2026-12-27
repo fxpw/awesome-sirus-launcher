@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, rename, rm, symlink, writeFile } from 'node:fs/
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtemp } from 'node:fs/promises'
-import { describe, expect, it, vi } from 'vitest'
+import { describe, expect, it, onTestFinished, vi } from 'vitest'
 import {
 	compareAddonVersions,
 	createCustomAddonEntry,
@@ -1533,6 +1533,323 @@ describe('Sirus addon installations', () => {
 			expect(github).not.toHaveBeenCalled()
 		}
 	)
+})
+
+describe('Reborn addon catalog', () => {
+	const addonId = 'community:innk-libs'
+	const folder = '!InnK-Libs'
+	const base = 'https://github.com/InnK-Addons/InnK-Libs/releases/download/'
+	const tocUrl =
+		'https://raw.githubusercontent.com/InnK-Addons/InnK-Libs/reborn/!InnK-Libs/!InnK-Libs.toc'
+
+	async function setup(links = false) {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-addon-flavor-'))
+		const legacy = await createWowClient(root, 'main')
+		const reborn = await createWowClient(root, 'reborn')
+		await writeFile(join(reborn.path, 'Wow-64.exe'), '')
+		const settings = createMemorySettingsStore({
+			...createJunctionSettings(root, [legacy, reborn]),
+			addonLinksEnabled: links,
+			activeClientId: reborn.id,
+			wowPath: reborn.path
+		})
+		await settings.update((state) => ({
+			...state,
+			clients: state.clients.map((client) =>
+				client.id === reborn.id ? { ...client, flavor: 'reborn' } : client
+			)
+		}))
+		const sirus = {
+			get: vi.fn(async () => ({ entries: [], fallback: false })),
+			info: vi.fn(async () => ''),
+			download: vi.fn(async () => undefined)
+		}
+		const versions = { reborn: '0.2.0', main: '1.4.1' }
+		const download = vi.fn(async (_url: string) => undefined)
+		const fetch = vi.fn(async (url: string) => {
+			const key = url.includes('/reborn/') ? 'reborn' : 'main'
+			return `## Version: ${versions[key]}\n`
+		})
+		const unpack = vi.fn(async (_archive: string, dir: string) => {
+			const url = download.mock.calls.at(-1)?.[0]
+			const version = url?.includes('/reborn-v') ? versions.reborn : versions.main
+			await createAddonDir(join(dir, folder), folder, version)
+		})
+		const service = createAddonService(
+			() => root,
+			settings,
+			createMemorySecretStore(),
+			download,
+			unpack,
+			fetch,
+			undefined,
+			sirus
+		)
+		return {
+			root,
+			legacy,
+			reborn,
+			settings,
+			sirus,
+			service,
+			versions,
+			download,
+			fetch,
+			unpack,
+			select: (client: TestWowClient) =>
+				settings.update((state) => ({
+					...state,
+					activeClientId: client.id,
+					wowPath: client.path
+				}))
+		}
+	}
+
+	it('keeps Sirus, custom and local 3.3.5 sources out of Reborn', async ({ onTestFinished }) => {
+		const { root, settings, sirus, service, download } = await setup(true)
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		const source = join(root, 'local')
+		await createAddonDir(join(source, 'PrivateAddon'), 'PrivateAddon', '1')
+		await settings.update((state) => ({ ...state, addonSourcePaths: [source] }))
+		const custom = { name: 'Custom', githubUrl: 'https://github.com/owner/custom' }
+		await writeFile(
+			join(root, 'custom-addons.json'),
+			JSON.stringify([createCustomAddonEntry(custom, 1)])
+		)
+		const result = await service.list()
+		expect(result).toMatchObject({
+			total: 1,
+			community: 1,
+			sirus: 0,
+			custom: 0,
+			local: 0,
+			sirusFallback: false
+		})
+		expect(result.addons[0]).toMatchObject({
+			id: addonId,
+			branch: 'reborn',
+			versionUrl: tocUrl
+		})
+		expect((await service.check()).addons).toEqual([])
+		expect(await service.compatibility()).toEqual([])
+		expect(await service.info({ addonId: 'sirus:auctionator' })).toBe('')
+		await expect(service.install({ addonId: 'community:dbm' })).rejects.toThrow('каталоге')
+		await expect(service.delete({ addonId: 'custom:custom:1' })).rejects.toThrow('каталоге')
+		await expect(service.addCustom(custom)).rejects.toThrow('Reborn')
+		await expect(service.importCustom(join(root, 'absent.json'))).rejects.toThrow('Reborn')
+		await expect(service.exportCustom(join(root, 'export.json'))).rejects.toThrow('Reborn')
+		expect(sirus.get).not.toHaveBeenCalled()
+		expect(sirus.info).not.toHaveBeenCalled()
+		expect(sirus.download).not.toHaveBeenCalled()
+		expect(download).not.toHaveBeenCalled()
+	})
+
+	it.each([false, true])(
+		'uses the exact Reborn pre-release tag with launcher prereleases set to %s',
+		async (allowPrereleaseUpdates) => {
+			const { root, service, settings, download, fetch, sirus } = await setup()
+			onTestFinished(() => rm(root, { recursive: true, force: true }))
+			await settings.save({ allowPrereleaseUpdates })
+			const result = await service.install({ addonId })
+			expect(result.addon.installedVersion).toBe('0.2.0')
+			expect(fetch.mock.calls.map(([url]) => url)).toEqual([tocUrl])
+			expect(download.mock.calls.map(([url]) => url)).toEqual([
+				base + 'reborn-v0.2.0/InnK-Libs-reborn-v0.2.0.zip'
+			])
+			expect(sirus.get).not.toHaveBeenCalled()
+		}
+	)
+
+	it('preserves both clients on a Reborn pre-release 404 and retries only Reborn next time', async ({
+		onTestFinished
+	}) => {
+		const { root, service, settings, reborn, legacy, download, fetch, unpack, sirus } =
+			await setup()
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		await settings.save({ autoUpdateAddons: true, allowPrereleaseUpdates: false })
+		const previous = join(reborn.addonsPath, folder)
+		const other = join(legacy.addonsPath, folder)
+		await createAddonDir(previous, folder, '0.1.0')
+		await createAddonDir(other, folder, '1.4.1')
+		download.mockRejectedValueOnce(new Error('HTTP 404 Not Found'))
+		const failed = await service.updateAll()
+		expect(failed.total).toBe(0)
+		expect(failed.skipped).toMatchObject([{ id: addonId, error: 'HTTP 404 Not Found' }])
+		const expected = base + 'reborn-v0.2.0/InnK-Libs-reborn-v0.2.0.zip'
+		expect(download.mock.calls.map(([url]) => url)).toEqual([expected])
+		expect(unpack).not.toHaveBeenCalled()
+		await expect(readToc(previous, folder)).resolves.toContain('0.1.0')
+		await expect(readToc(other, folder)).resolves.toContain('1.4.1')
+		expect((await service.updateAll()).total).toBe(1)
+		expect(download.mock.calls.map(([url]) => url)).toEqual([expected, expected])
+		expect(fetch.mock.calls.map(([url]) => url)).toEqual([tocUrl, tocUrl])
+		expect(sirus.get).not.toHaveBeenCalled()
+		await expect(readToc(previous, folder)).resolves.toContain('0.2.0')
+	})
+
+	it('keeps the original client and tag when profiles change during an update', async ({
+		onTestFinished
+	}) => {
+		const { root, service, reborn, legacy, select, download, fetch } = await setup()
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		await createAddonDir(join(reborn.addonsPath, folder), folder, '0.1.0')
+		await createAddonDir(join(legacy.addonsPath, folder), folder, '1.4.1')
+		fetch.mockImplementationOnce(async () => {
+			await select(legacy)
+			return '## Version: 0.2.0\n'
+		})
+		expect((await service.updateAll()).total).toBe(1)
+		expect(download.mock.calls.map(([url]) => url)).toEqual([
+			base + 'reborn-v0.2.0/InnK-Libs-reborn-v0.2.0.zip'
+		])
+		await expect(readToc(join(reborn.addonsPath, folder), folder)).resolves.toContain('0.2.0')
+		await expect(readToc(join(legacy.addonsPath, folder), folder)).resolves.toContain('1.4.1')
+	})
+
+	it('isolates installs, automatic updates and deletion by the selected client', async ({
+		onTestFinished
+	}) => {
+		const { root, legacy, reborn, service, select, versions, download, fetch } = await setup()
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		await createAddonDir(join(legacy.addonsPath, folder), folder, '1.4.0')
+		await service.install({ addonId })
+		versions.reborn = '0.2.1'
+		expect((await service.updateAll()).total).toBe(1)
+		expect(fetch.mock.calls.every(([url]) => url === tocUrl)).toBe(true)
+		await expect(readToc(join(legacy.addonsPath, folder), folder)).resolves.toContain('1.4.0')
+		await select(legacy)
+		expect((await service.updateAll()).total).toBe(1)
+		expect(download.mock.calls.map(([url]) => url)).toEqual([
+			base + 'reborn-v0.2.0/InnK-Libs-reborn-v0.2.0.zip',
+			base + 'reborn-v0.2.1/InnK-Libs-reborn-v0.2.1.zip',
+			base + 'v1.4.1/InnK-Libs-v1.4.1.zip'
+		])
+		await expect(readToc(join(reborn.addonsPath, folder), folder)).resolves.toContain('0.2.1')
+		await select(reborn)
+		await service.delete({ addonId })
+		expect(existsSync(join(reborn.addonsPath, folder))).toBe(false)
+		await expect(readToc(join(legacy.addonsPath, folder), folder)).resolves.toContain('1.4.1')
+	})
+
+	it('separates shared stores, refuses cross-client links and leaves existing targets intact', async ({
+		onTestFinished
+	}) => {
+		const { root, legacy, reborn, service, select, download, versions } = await setup(true)
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		const legacyStore = join(root, 'store', folder)
+		const rebornStore = join(root, 'store-reborn', folder)
+		await createAddonDir(legacyStore, folder, '1.4.1')
+		await symlink(legacyStore, join(legacy.addonsPath, folder), 'junction')
+		await symlink(legacyStore, join(reborn.addonsPath, folder), 'junction')
+		await expect(service.install({ addonId, clientIds: [legacy.id] })).rejects.toThrow(
+			'версиям'
+		)
+		expect(download).not.toHaveBeenCalled()
+		const installed = await service.install({ addonId })
+		expect(installed.addon.clientLinks).toEqual([{ clientId: reborn.id, state: 'external' }])
+		await expect(readToc(join(reborn.addonsPath, folder), folder)).resolves.toContain('1.4.1')
+		await expect(
+			service.setClients({ addonId, clientIds: [legacy.id], replace: true })
+		).rejects.toThrow('версиям')
+		await service.setClients({ addonId, clientIds: [reborn.id], replace: true })
+		await expect(readToc(join(reborn.addonsPath, folder), folder)).resolves.toContain('0.2.0')
+		versions.reborn = '0.2.1'
+		expect((await service.updateAll()).total).toBe(1)
+		await expect(readToc(rebornStore, folder)).resolves.toContain('0.2.1')
+		await select(legacy)
+		await expect(service.setClients({ addonId, clientIds: [reborn.id] })).rejects.toThrow(
+			'версиям'
+		)
+		await select(reborn)
+		await service.delete({ addonId })
+		expect(existsSync(rebornStore)).toBe(false)
+		expect(existsSync(join(reborn.addonsPath, folder))).toBe(false)
+		await expect(readToc(join(legacy.addonsPath, folder), folder)).resolves.toContain('1.4.1')
+	})
+
+	it('keeps installed files when a Reborn archive has the wrong version', async ({
+		onTestFinished
+	}) => {
+		const { root, service, reborn, unpack } = await setup()
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		const installed = join(reborn.addonsPath, folder)
+		await createAddonDir(installed, folder, '0.1.0')
+		unpack.mockImplementationOnce(async (_archive, dir) => {
+			await createAddonDir(join(dir, folder), folder, '1.4.1')
+		})
+		await expect(service.install({ addonId })).rejects.toThrow('архива Reborn')
+		await expect(readToc(installed, folder)).resolves.toContain('0.1.0')
+	})
+
+	it('checks the full Reborn TOC even for matching versions and accepts BOM and CRLF', async ({
+		onTestFinished
+	}) => {
+		const { root, service, reborn, fetch, unpack } = await setup()
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		const toc = '## Version: 0.2.0\n## Title: Reborn\nCore.xml\n'
+		fetch.mockResolvedValue(toc)
+		const installed = join(reborn.addonsPath, folder)
+		await createAddonDir(installed, folder, '0.1.0')
+		await expect(service.install({ addonId })).rejects.toThrow('архива Reborn')
+		await expect(readToc(installed, folder)).resolves.toContain('0.1.0')
+		unpack.mockImplementationOnce(async (_archive, dir) => {
+			await mkdir(join(dir, folder), { recursive: true })
+			await writeFile(
+				join(dir, folder, folder + '.toc'),
+				'\uFEFF' + toc.replaceAll('\n', '\r\n')
+			)
+		})
+		expect((await service.install({ addonId })).installedFolders).toEqual([folder])
+		await expect(readToc(installed, folder)).resolves.toContain('Reborn')
+	})
+
+	it('refuses writes when the executable no longer matches the configured client', async ({
+		onTestFinished
+	}) => {
+		const { root, service, legacy, reborn, download, select } = await setup(true)
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		await rm(join(reborn.path, 'Wow-64.exe'))
+		await expect(service.install({ addonId })).rejects.toThrow('версию игры')
+		await expect(service.setClients({ addonId, clientIds: [reborn.id] })).rejects.toThrow(
+			'версию игры'
+		)
+		await select(legacy)
+		await writeFile(join(legacy.path, 'Wow-64-dev.exe'), '')
+		await expect(service.install({ addonId, clientIds: [] })).rejects.toThrow('версию игры')
+		await expect(service.setClients({ addonId, clientIds: [legacy.id] })).rejects.toThrow(
+			'версию игры'
+		)
+		expect(download).not.toHaveBeenCalled()
+		expect(existsSync(join(root, 'store-reborn'))).toBe(false)
+	})
+
+	it('keeps Reborn store junction aliases out of the legacy local catalog', async ({
+		onTestFinished
+	}) => {
+		const { root, service, settings, legacy, select } = await setup(true)
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		await service.install({ addonId })
+		await select(legacy)
+		const source = join(root, 'alias')
+		await symlink(join(root, 'store-reborn', folder), source, 'junction')
+		await settings.update((state) => ({ ...state, addonSourcePaths: [source] }))
+		expect((await service.list()).local).toBe(0)
+		await expect(
+			service.setClients({ addonId: 'local:' + source.toLowerCase(), clientIds: [legacy.id] })
+		).rejects.toThrow('каталоге')
+		expect(existsSync(join(legacy.addonsPath, folder))).toBe(false)
+	})
+
+	it('refuses to take over an inhabited sibling directory', async ({ onTestFinished }) => {
+		const { root, service, download } = await setup(true)
+		onTestFinished(() => rm(root, { recursive: true, force: true }))
+		const occupied = join(root, 'store-reborn', folder)
+		await createAddonDir(occupied, folder, 'other')
+		await expect(service.install({ addonId })).rejects.toThrow('занята')
+		await expect(service.delete({ addonId })).rejects.toThrow('занята')
+		expect(download).not.toHaveBeenCalled()
+		await expect(readToc(occupied, folder)).resolves.toContain('other')
+	})
 })
 
 interface TestWowClient {

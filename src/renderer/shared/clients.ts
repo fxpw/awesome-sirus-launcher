@@ -7,7 +7,23 @@ export function getActiveClient(settings: LauncherSettings | null): WowClient | 
 
 export function getClientStateKey(settings: LauncherSettings | null): string {
 	const client = getActiveClient(settings)
-	return client ? [client.id, client.path, client.patchListType].join('\u0000') : ''
+	return client
+		? [client.id, client.path, client.flavor ?? '335', client.patchListType].join('\u0000')
+		: ''
+}
+
+export function getClientLabel(client: WowClient, t: (key: MessageKey) => string): string {
+	if (client.flavor === 'reborn') return 'Reborn'
+	if (!client.patchListType) return '3.3.5'
+	return `3.3.5 · ${getPatchTypeLabel(client.patchListType, t)}`
+}
+
+export function getCompatibleClients(settings: LauncherSettings | null): WowClient[] {
+	const active = getActiveClient(settings)
+	if (!active || !settings) return []
+	return settings.clients.filter(
+		(client) => (client.flavor ?? '335') === (active.flavor ?? '335')
+	)
 }
 
 export function getPatchTypeLabel(type: string, t: (key: MessageKey) => string): string {

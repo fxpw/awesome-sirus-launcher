@@ -42,7 +42,7 @@ const api: LauncherApi = {
 			ipcRenderer.invoke(ipcChannels.settings.save, patch),
 		selectWowPath: () => ipcRenderer.invoke(ipcChannels.settings.selectWowPath),
 		selectWtfBackupPath: () => ipcRenderer.invoke(ipcChannels.settings.selectWtfBackupPath),
-		addClient: () => ipcRenderer.invoke(ipcChannels.settings.addClient),
+		addClient: (flavor) => ipcRenderer.invoke(ipcChannels.settings.addClient, flavor),
 		updateClient: (input: UpdateWowClientInput) =>
 			ipcRenderer.invoke(ipcChannels.settings.updateClient, input),
 		removeClient: (input: WowClientIdInput) =>

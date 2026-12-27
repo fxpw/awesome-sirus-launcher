@@ -1,17 +1,23 @@
 <script setup lang="ts">
 import { FolderOpen } from '@lucide/vue'
+import { ref } from 'vue'
+import type { WowFlavor } from '@shared/contracts'
 import BaseButton from '@renderer/components/BaseButton.vue'
 import { useLocale } from '@renderer/composables/useLocale'
 
 defineProps<{
 	error: string
+	busy: boolean
+	first: boolean
 }>()
 
 defineEmits<{
-	add: []
+	add: [flavor: WowFlavor]
+	cancel: []
 }>()
 
 const { t } = useLocale()
+const flavor = ref<WowFlavor>('335')
 </script>
 
 <template>
@@ -23,13 +29,37 @@ const { t } = useLocale()
 			:aria-label="t('clientPathModal.title')"
 		>
 			<div>
-				<p class="eyebrow">{{ t('clientPathModal.eyebrow') }}</p>
+				<p class="eyebrow">{{ t(first ? 'clientPathModal.eyebrow' : 'clients.add') }}</p>
 				<h3>{{ t('clientPathModal.title') }}</h3>
-				<p>{{ t('clientPathModal.description') }}</p>
+				<p>
+					{{
+						t(
+							flavor === 'reborn'
+								? 'clientPathModal.reborn'
+								: 'clientPathModal.description'
+						)
+					}}
+				</p>
 			</div>
 
+			<label class="field-label">
+				<span>{{ t('clients.flavor') }}</span>
+				<select v-model="flavor" class="field" :disabled="busy">
+					<option value="335">3.3.5</option>
+					<option value="reborn">Reborn</option>
+				</select>
+			</label>
+
 			<div class="modal-actions">
-				<BaseButton @click="$emit('add')">
+				<BaseButton
+					v-if="!first"
+					variant="secondary"
+					:disabled="busy"
+					@click="$emit('cancel')"
+				>
+					{{ t('clientPathModal.cancel') }}
+				</BaseButton>
+				<BaseButton :disabled="busy" @click="$emit('add', flavor)">
 					<FolderOpen :size="16" />
 					{{ t('clientPathModal.add') }}
 				</BaseButton>

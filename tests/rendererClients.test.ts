@@ -14,12 +14,15 @@ import {
 } from '../src/renderer/shared/clientPatchFiles'
 import {
 	getActiveClient,
+	getClientLabel,
+	getCompatibleClients,
 	getClientStateKey,
 	getPatchTypeLabel,
 	getPatchTypeOptions,
 	resolveWtfBackupDisplayPath
 } from '../src/renderer/shared/clients'
 import { translate } from '../src/renderer/shared/i18n'
+import { createAddonListKey } from '../src/renderer/shared/addonClientLinks'
 
 const mainClient: WowClient = {
 	id: 'main',
@@ -82,6 +85,50 @@ function createCheckResult(files: ClientPatchCheckFile[]): ClientCheckResult {
 }
 
 describe('renderer clients helpers', () => {
+	it('keeps old and explicit 3.3.5 installations together when switching to Reborn and back', () => {
+		const classic = { ...mainClient, flavor: '335' as const }
+		const reborn = { ...testClient, id: 'reborn', path: 'D:/Reborn', flavor: 'reborn' as const }
+		const clients = [testClient, classic, reborn]
+		const old = createSettings({ clients, activeClientId: testClient.id })
+		const next = { ...old, activeClientId: reborn.id }
+		const back = { ...next, activeClientId: testClient.id }
+		expect(getCompatibleClients(old)).toEqual([testClient, classic])
+		expect(getCompatibleClients(next)).toEqual([reborn])
+		expect(getCompatibleClients(back)).toEqual([testClient, classic])
+		expect(createAddonListKey(back)).toBe(createAddonListKey(old))
+		expect(createAddonListKey(next)).not.toBe(createAddonListKey(old))
+		expect(createAddonListKey({ ...next, allowPrereleaseUpdates: true })).toBe(
+			createAddonListKey(next)
+		)
+		for (const locale of ['ru', 'en'] as const) {
+			const t = (key: Parameters<typeof translate>[1]) => translate(locale, key)
+			expect(getClientLabel(testClient, t)).toBe('3.3.5')
+			expect(t('addons.description')).toContain('3.3.5')
+			expect(t('addons.reborn')).toContain('Reborn')
+			expect(t('addons.reborn')).toContain(
+				locale === 'ru' ? 'предварительные версии' : 'pre-releases'
+			)
+		}
+	})
+
+	it('shows matching install targets and resets addon and patch state when editions change', () => {
+		const reborn = { ...mainClient, flavor: 'reborn' as const }
+		const current = createSettings({ clients: [reborn, testClient] })
+		const legacy = createSettings({
+			clients: [reborn, testClient],
+			activeClientId: testClient.id
+		})
+		expect(getCompatibleClients(current)).toEqual([reborn])
+		expect(getCompatibleClients(legacy)).toEqual([testClient])
+		expect(getCompatibleClients(null)).toEqual([])
+		expect(getClientStateKey(current)).not.toBe(getClientStateKey(createSettings()))
+		expect(createAddonListKey(current)).not.toBe(createAddonListKey(createSettings()))
+		expect(createAddonListKey(legacy)).not.toBe(createAddonListKey(current))
+		const t = (key: Parameters<typeof translate>[1]) => translate('ru', key)
+		expect(getClientLabel(reborn, t)).toBe('Reborn')
+		expect(getClientLabel(mainClient, t)).toBe('3.3.5 · Dragonflight UI')
+	})
+
 	it('finds the active client', () => {
 		expect(getActiveClient(createSettings())).toEqual(mainClient)
 		expect(getActiveClient(createSettings({ activeClientId: testClient.id }))).toEqual(

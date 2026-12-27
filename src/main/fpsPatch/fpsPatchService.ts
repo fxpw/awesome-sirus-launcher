@@ -14,6 +14,8 @@ import {
 	type FpsPatchInstallPlan
 } from '@core/fpsPatch/fpsPatch'
 import { md5File } from '@main/files/md5File'
+import { getActiveWowFlavor } from '@core/settings/launcherSettings'
+import { assertLegacyPatchTarget } from '@core/wow/wowPaths'
 import { moveFile } from '@main/files/moveFile'
 import type { SettingsStore } from '@main/settings/fileSettingsStore'
 
@@ -112,6 +114,7 @@ export function createFpsPatchService(
 		async getStatus() {
 			const settings = await settingsStore.get()
 			if (!settings.wowPath) return createMissingStatus('')
+			assertLegacyPatchTarget(settings.wowPath, getActiveWowFlavor(settings))
 
 			const plan = createFpsPatchInstallPlan(settings.wowPath, getTempDir())
 			return readFpsPatchStatus(
@@ -124,6 +127,7 @@ export function createFpsPatchService(
 		async install() {
 			const settings = await settingsStore.get()
 			if (!settings.wowPath) throw new Error('Сначала выберите папку WoW')
+			assertLegacyPatchTarget(settings.wowPath, getActiveWowFlavor(settings))
 
 			const remote = await readRemoteMetadata(fetchMetadata)
 			const plan = createFpsPatchInstallPlan(
@@ -156,6 +160,7 @@ export function createFpsPatchService(
 		async delete() {
 			const settings = await settingsStore.get()
 			if (!settings.wowPath) throw new Error('Сначала выберите папку WoW')
+			assertLegacyPatchTarget(settings.wowPath, getActiveWowFlavor(settings))
 
 			const plan = createFpsPatchInstallPlan(settings.wowPath, getTempDir())
 			await fileSystem.rm(plan.targetPath, { force: true })

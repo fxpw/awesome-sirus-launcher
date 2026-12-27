@@ -54,6 +54,30 @@ describe('fps patch core', () => {
 })
 
 describe('fps patch service', () => {
+	it('never checks or changes a Reborn installation', async () => {
+		const wowPath = await mkdtemp(join(tmpdir(), 'sirus-fps-reborn-'))
+		const store = createMemorySettingsStore({
+			wowPath,
+			activeClientId: 'new',
+			clients: [
+				{ id: 'new', name: 'Reborn', path: wowPath, flavor: 'reborn', patchListType: '' }
+			]
+		})
+		const service = createFpsPatchService(
+			() => wowPath,
+			store,
+			async () => undefined,
+			undefined,
+			async () => {
+				throw new Error('unexpected network request')
+			}
+		)
+		await expect(service.getStatus()).rejects.toThrow('Reborn')
+		await expect(service.install()).rejects.toThrow('Reborn')
+		await expect(service.delete()).rejects.toThrow('Reborn')
+		expect(await readdir(wowPath)).toEqual([])
+	})
+
 	it('downloads through fallback and installs patch atomically', async () => {
 		const root = await mkdtemp(join(tmpdir(), 'sirus-fps-patch-'))
 		const wowPath = join(root, 'wow')

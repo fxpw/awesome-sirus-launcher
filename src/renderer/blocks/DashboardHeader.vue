@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { Check, ChevronDown, Palette, Plus, Users } from '@lucide/vue'
 import type { GitHubTokenStatus, LauncherSettings } from '@shared/contracts'
 import { localeLabels, type Locale, type MessageKey } from '@renderer/shared/i18n'
-import { getActiveClient, getPatchTypeLabel } from '@renderer/shared/clients'
+import { getActiveClient, getClientLabel } from '@renderer/shared/clients'
 import { isFocusLeaving } from '@renderer/shared/focus'
 import { useLocale } from '@renderer/composables/useLocale'
 import { type Theme, useTheme } from '@renderer/composables/useTheme'
@@ -89,7 +89,7 @@ function selectTheme(theme: Theme): void {
 							activeClient ? activeClient.name : t('clients.select.empty')
 						}}</span>
 						<small v-if="activeClient">
-							{{ getPatchTypeLabel(activeClient.patchListType, t) }}
+							{{ getClientLabel(activeClient, t) }}
 						</small>
 					</span>
 					<ChevronDown :size="16" />
@@ -110,7 +110,7 @@ function selectTheme(theme: Theme): void {
 					>
 						<span class="client-select__text">
 							<span>{{ client.name }}</span>
-							<small>{{ getPatchTypeLabel(client.patchListType, t) }}</small>
+							<small>{{ getClientLabel(client, t) }}</small>
 						</span>
 						<Check v-if="client.id === settings?.activeClientId" :size="16" />
 					</button>

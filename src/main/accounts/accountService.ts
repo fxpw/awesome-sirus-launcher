@@ -5,6 +5,7 @@ import { existsSync } from 'node:fs'
 import type {
 	AccountListResult,
 	AccountSummary,
+	WowFlavor,
 	LaunchPlan,
 	SignInResult,
 	SirusSignIn,
@@ -33,7 +34,12 @@ export interface AccountService {
 	refresh(input: SelectAccountInput): Promise<AccountListResult>
 	favorite(input: CharacterFavorite): Promise<AccountListResult>
 	plan(input: LaunchPlan): Promise<AccountListResult>
-	prepare(wowPath: string, clientId: string, manual: boolean): Promise<string[][]>
+	prepare(
+		wowPath: string,
+		clientId: string,
+		manual: boolean,
+		flavor?: WowFlavor
+	): Promise<string[][]>
 	add(input: AddAccountInput): Promise<AccountListResult>
 	select(input: SelectAccountInput): Promise<AccountListResult>
 	delete(input: DeleteAccountInput): Promise<AccountListResult>
@@ -65,12 +71,12 @@ export function createAccountService(
 		await writeJsonFile(getFilePath(), data)
 		return toListResult(data)
 	}
-	async function applyLocal(wowPath: string, account: AccountSummary) {
+	async function applyLocal(wowPath: string, account: AccountSummary, flavor?: WowFlavor) {
 		if (account.sirus) throw new Error('Для профиля Sirus требуется онлайн-вход.')
 		const password = await secretStore.get(createAccountPasswordKey(account.id))
 		if (!password) throw new Error('Пароль выбранного аккаунта не найден')
 
-		const validation = validateWowPath(wowPath)
+		const validation = validateWowPath(wowPath, flavor)
 		if (!validation.valid) {
 			throw new Error(`Клиент WoW не готов: ${validation.missing.join(', ')}`)
 		}
@@ -141,7 +147,7 @@ export function createAccountService(
 			setPlan(data, input)
 			return persist(data)
 		},
-		async prepare(wowPath, clientId, manual) {
+		async prepare(wowPath, clientId, manual, flavor) {
 			if (manual) {
 				const config = await readLaunchConfig(wowPath)
 				await config.clearLegacyLogin()
@@ -152,7 +158,7 @@ export function createAccountService(
 			validateTargets(data, targets)
 			const first = targets[0] && findAccount(data, targets[0].accountId)
 			if (first && !first.sirus) {
-				await applyLocal(wowPath, first)
+				await applyLocal(wowPath, first, flavor)
 				return [[]]
 			}
 			if (!targets.length && !data.plans?.some((p) => p.clientId === clientId)) return [[]]

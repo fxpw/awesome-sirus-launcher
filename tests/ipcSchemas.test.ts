@@ -286,6 +286,18 @@ describe('ipc schemas', () => {
 		}
 
 		expect(launcherSettingsSchema.parse(settings)).toEqual(settings)
+		const reborn = {
+			...settings,
+			clients: [{ ...client, flavor: 'reborn', patchListType: '' }]
+		}
+		expect(launcherSettingsSchema.parse(reborn)).toEqual(reborn)
+		expect(updateWowClientInputSchema.parse({ clientId: 'main', flavor: 'reborn' })).toEqual({
+			clientId: 'main',
+			flavor: 'reborn'
+		})
+		expect(() =>
+			updateWowClientInputSchema.parse({ clientId: 'main', flavor: 'other' })
+		).toThrow(ZodError)
 		expect(() => launcherSettingsSchema.parse({ ...settings, clients: undefined })).toThrow(
 			ZodError
 		)

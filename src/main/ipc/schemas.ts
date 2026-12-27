@@ -56,10 +56,13 @@ export const githubConnectionCheckSchema = z.object({
 
 const githubProxyUrlSchema = z.string().trim().max(2048, 'Адрес прокси слишком длинный')
 
+export const wowFlavorSchema = z.enum(['335', 'reborn'])
+
 const wowClientSchema = z.object({
 	id: z.string(),
 	name: z.string(),
 	path: z.string(),
+	flavor: wowFlavorSchema.optional(),
 	patchListType: z.string()
 })
 
@@ -91,6 +94,7 @@ export const wowClientIdInputSchema = z.object({ clientId: clientIdSchema }).str
 export const updateWowClientInputSchema = z
 	.object({
 		clientId: clientIdSchema,
+		flavor: wowFlavorSchema.optional(),
 		name: z.string().trim().max(64, 'Название клиента длиннее 64 символов').optional(),
 		patchListType: clientPatchListTypeInputSchema.optional()
 	})

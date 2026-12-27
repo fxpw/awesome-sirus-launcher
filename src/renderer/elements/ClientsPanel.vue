@@ -49,6 +49,15 @@ function selectPatchType(client: WowClient, event: Event): void {
 	}
 }
 
+function selectFlavor(client: WowClient, event: Event): void {
+	const select = event.target as HTMLSelectElement
+	const flavor = select.value === 'reborn' ? 'reborn' : '335'
+	select.value = client.flavor ?? '335'
+	if (flavor === select.value || !confirm(t('clients.changeFlavor', { name: client.name })))
+		return
+	emit('update', { clientId: client.id, flavor })
+}
+
 function patchTypeName(type: string): string {
 	return props.patchTypes.find((item) => item.type === type)?.name ?? ''
 }
@@ -104,7 +113,20 @@ function patchTypeName(type: string): string {
 					/>
 					<span class="client-row__hint" :title="client.path">{{ client.path }}</span>
 				</div>
-				<div class="client-row__type">
+				<div class="client-row__flavor">
+					<select
+						class="field"
+						:value="client.flavor ?? '335'"
+						:disabled="busy"
+						:aria-label="t('clients.flavor')"
+						@change="selectFlavor(client, $event)"
+					>
+						<option value="335">3.3.5</option>
+						<option value="reborn">Reborn</option>
+					</select>
+					<span class="client-row__hint">{{ t('clients.flavor') }}</span>
+				</div>
+				<div v-if="client.flavor !== 'reborn'" class="client-row__type">
 					<select
 						class="field"
 						:value="client.patchListType"
@@ -124,7 +146,12 @@ function patchTypeName(type: string): string {
 					<span class="client-row__hint">{{ patchTypeName(client.patchListType) }}</span>
 				</div>
 				<div class="client-row__actions">
-					<BaseButton variant="ghost" :disabled="busy" @click="emit('detect', client.id)">
+					<BaseButton
+						v-if="client.flavor !== 'reborn'"
+						variant="ghost"
+						:disabled="busy"
+						@click="emit('detect', client.id)"
+					>
 						{{ t('clients.detect') }}
 					</BaseButton>
 					<BaseButton

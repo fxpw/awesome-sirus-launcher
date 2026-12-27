@@ -134,10 +134,13 @@ export interface GitHubConnectionCheck {
 	checkedAt: string
 }
 
+export type WowFlavor = '335' | 'reborn'
+
 export interface WowClient {
 	id: string
 	name: string
 	path: string
+	flavor?: WowFlavor
 	patchListType: string
 }
 
@@ -168,6 +171,7 @@ export interface WowClientIdInput {
 export interface UpdateWowClientInput {
 	clientId: string
 	name?: string
+	flavor?: WowFlavor
 	patchListType?: string
 }
 
@@ -668,7 +672,7 @@ export interface LauncherApi {
 		save(patch: LauncherSettingsPatch): Promise<LauncherSettings>
 		selectWowPath(): Promise<LauncherSettings>
 		selectWtfBackupPath(): Promise<LauncherSettings>
-		addClient(): Promise<LauncherSettings>
+		addClient(flavor?: WowFlavor): Promise<LauncherSettings>
 		updateClient(input: UpdateWowClientInput): Promise<LauncherSettings>
 		removeClient(input: WowClientIdInput): Promise<LauncherSettings>
 		selectClient(input: WowClientIdInput): Promise<LauncherSettings>
