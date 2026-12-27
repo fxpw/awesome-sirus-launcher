@@ -1,5 +1,15 @@
 import { createHash } from 'node:crypto'
-import { link, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises'
+import {
+	link,
+	mkdir,
+	mkdtemp,
+	readFile,
+	readdir,
+	realpath,
+	rm,
+	symlink,
+	writeFile
+} from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -92,7 +102,7 @@ describe('syncRebornBinaries', () => {
 	}
 
 	beforeEach(async () => {
-		root = await mkdtemp(join(tmpdir(), 'reborn-binaries-'))
+		root = await realpath(await mkdtemp(join(tmpdir(), 'reborn-binaries-')))
 		folder = join(root, 'Reborn')
 		await mkdir(folder)
 		controller = new AbortController()

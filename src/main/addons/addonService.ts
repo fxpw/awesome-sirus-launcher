@@ -1123,16 +1123,17 @@ async function loadLocalAddons(settings: LauncherSettings, view: AddonView): Pro
 	if (getActiveWowFlavor(settings) === 'reborn') return []
 	const roots = collectLocalSourceRoots(settings, view)
 	const rebornStore = resolveAddonStorePath(settings.addonStorePath, 'reborn')
+	// realpath expands short Windows names and junctions. Compare both sides in the same form.
+	const canonicalStores = await Promise.all(
+		[view.storePath, rebornStore]
+			.filter(Boolean)
+			.map((path) => realpath(path).catch(() => path))
+	)
 	const scans = await Promise.all(
 		roots.map(async (root) => {
 			// A user-selected junction can point into a store even when its own name is unrelated.
 			const target = await realpath(root).catch(() => '')
-			if (
-				!target ||
-				isPathInside(target, rebornStore) ||
-				isPathInside(target, view.storePath)
-			)
-				return []
+			if (!target || canonicalStores.some((store) => isPathInside(target, store))) return []
 			return scanAddonDirs(root)
 		})
 	)

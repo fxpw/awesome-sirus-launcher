@@ -1834,6 +1834,11 @@ describe('Reborn addon catalog', () => {
 		await symlink(join(root, 'store-reborn', folder), source, 'junction')
 		await settings.update((state) => ({ ...state, addonSourcePaths: [source] }))
 		expect((await service.list()).local).toBe(0)
+		// Give the configured store its own alias too, independently of the source junction.
+		const alias = join(root, 'store-alias')
+		await symlink(join(root, 'store-reborn'), alias + '-reborn', 'junction')
+		await settings.update((state) => ({ ...state, addonStorePath: alias }))
+		expect((await service.list()).local).toBe(0)
 		await expect(
 			service.setClients({ addonId: 'local:' + source.toLowerCase(), clientIds: [legacy.id] })
 		).rejects.toThrow('каталоге')
