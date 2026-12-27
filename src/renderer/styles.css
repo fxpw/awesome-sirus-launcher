@@ -1817,6 +1817,7 @@ select.field option {
 }
 
 .client-row__main,
+.client-row__flavor,
 .client-row__type {
 	display: grid;
 	gap: 3px;
@@ -1824,7 +1825,11 @@ select.field option {
 }
 
 .client-row__main {
-	flex: 1 1 240px;
+	flex: 1 1 190px;
+}
+
+.client-row__flavor {
+	flex: 0 0 110px;
 }
 
 .client-row__type {

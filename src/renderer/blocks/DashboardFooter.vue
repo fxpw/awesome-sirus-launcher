@@ -7,6 +7,7 @@ defineProps<{
 	playLabel: string
 	accountsDisabled: boolean
 	checkingClient: boolean
+	legacyPatches: boolean
 	checkingAddons: boolean
 	addonUpdateCount: number
 	canLaunchGame: boolean
@@ -30,6 +31,7 @@ const { t } = useLocale()
 	<footer class="footerbar">
 		<div class="footerbar__actions">
 			<BaseButton
+				v-if="legacyPatches"
 				:variant="checkingClient ? 'danger' : 'secondary'"
 				@click="checkingClient ? $emit('cancelClientCheck') : $emit('checkClient')"
 			>

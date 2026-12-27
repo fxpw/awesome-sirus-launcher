@@ -226,7 +226,7 @@ function appUpdateLabel(): string {
 			</div>
 		</div>
 
-		<div class="info-tile">
+		<div v-if="client && client.flavor !== 'reborn'" class="info-tile">
 			<span class="tile-label">
 				<Gauge :size="14" aria-hidden="true" />
 				{{ t('dashboard.tile.fpsPatch') }}
@@ -270,7 +270,7 @@ function appUpdateLabel(): string {
 			</div>
 		</div>
 
-		<div class="info-tile">
+		<div v-if="client && client.flavor !== 'reborn'" class="info-tile">
 			<span class="tile-label">
 				<SearchCheck :size="14" aria-hidden="true" />
 				{{ t('dashboard.tile.clientCheck') }}

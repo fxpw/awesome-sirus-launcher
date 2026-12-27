@@ -35,7 +35,8 @@ import {
 	readClientPatchManifestListType,
 	selectClientPatchObsoleteCandidates
 } from '@core/clientPatches/clientPatches'
-import { updateWowClient } from '@core/settings/launcherSettings'
+import { getActiveWowFlavor, updateWowClient } from '@core/settings/launcherSettings'
+import { assertLegacyPatchTarget } from '@core/wow/wowPaths'
 import type { DownloadOptions } from '@main/downloads/downloadFile'
 import {
 	createTransferQueue,
@@ -433,6 +434,7 @@ export function createClientPatchService(
 			const settings = await settingsStore.get()
 			const client = settings.clients.find((item) => item.id === input.clientId)
 			if (!client) throw new Error('Клиент не найден')
+			assertLegacyPatchTarget(client.path, client.flavor)
 
 			let patchListType: string
 			try {
@@ -454,6 +456,7 @@ export function createClientPatchService(
 async function getSettingsWithWowPath(settingsStore: SettingsStore) {
 	const settings = await settingsStore.get()
 	if (!settings.wowPath) throw new Error('Сначала выберите папку WoW')
+	assertLegacyPatchTarget(settings.wowPath, getActiveWowFlavor(settings))
 
 	return settings
 }

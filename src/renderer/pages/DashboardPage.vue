@@ -18,6 +18,7 @@ import type {
 	MiningState,
 	UpdateWowClientInput,
 	WowClient,
+	WowFlavor,
 	WowPathValidation,
 	WtfBackupSummary
 } from '@shared/contracts'
@@ -200,10 +201,12 @@ const footerStatusText = computed(() => {
 
 	return t('footer.status.idle')
 })
-const shouldShowClientPathModal = computed(
-	() => settings.value !== null && settings.value.clients.length === 0
-)
+const addingClient = ref(false)
+const firstClient = computed(() => settings.value !== null && settings.value.clients.length === 0)
 const activeClient = computed(() => getActiveClient(settings.value))
+const legacyPatches = computed(
+	() => Boolean(activeClient.value) && activeClient.value?.flavor !== 'reborn'
+)
 const playTargets = computed(() => targetsForClient(accounts.value, activeClient.value?.id ?? ''))
 const accountLabel = computed(
 	() =>
@@ -246,10 +249,6 @@ onMounted(async () => {
 		if (miningState.value?.status === 'running') void refreshMiningState()
 	}, 2500)
 	void checkAppUpdate()
-	void launcherApi.fpsPatch.getStatus().then(
-		(status) => (fpsPatchStatus.value = status),
-		(err: unknown) => (error.value = getUserErrorMessage(err, t('app.initError')))
-	)
 	try {
 		await Promise.all([
 			launcherApi.app.getInfo().then((info) => (appInfo.value = info)),
@@ -272,7 +271,10 @@ onMounted(async () => {
 		if (wowPath.value) {
 			await validateWowPath()
 			if (wowValidation.value?.valid) {
-				if (settings.value?.checkClientBeforeLaunch) await checkClient()
+				if (legacyPatches.value) {
+					void refreshFpsStatus()
+					if (settings.value?.checkClientBeforeLaunch) await checkClient()
+				}
 				await scanAndUpdateAddons()
 			}
 		}
@@ -306,6 +308,7 @@ async function runAction(
 
 async function validateWowPath(): Promise<void> {
 	error.value = ''
+	wowValidation.value = null
 	try {
 		wowValidation.value = await launcherApi.wow.validatePath(wowPath.value)
 	} catch (err) {
@@ -325,7 +328,15 @@ function selectWowPath(): Promise<void> {
 
 async function applySettings(next: LauncherSettings): Promise<boolean> {
 	const clientChanged = getClientStateKey(settings.value) !== getClientStateKey(next)
+	if (createAddonListKey(next) !== addonListKey.value) addonCheckResult.value = null
 	settings.value = next
+	if (
+		!legacyPatches.value &&
+		(activeSection.value === 'client' || activeSection.value === 'patch')
+	) {
+		navigate('dashboard')
+	}
+	if (activeSection.value === 'settings' && patchTypes.value.length === 0) void loadPatchTypes()
 	if (!clientChanged) return false
 	clientSwitching.value = true
 	try {
@@ -336,24 +347,43 @@ async function applySettings(next: LauncherSettings): Promise<boolean> {
 	return true
 }
 
+async function refreshFpsStatus(): Promise<void> {
+	const key = getClientStateKey(settings.value)
+	try {
+		const status = await launcherApi.fpsPatch.getStatus()
+		if (key === getClientStateKey(settings.value)) fpsPatchStatus.value = status
+	} catch (err) {
+		if (key === getClientStateKey(settings.value))
+			error.value = getUserErrorMessage(err, t('app.initError'))
+	}
+}
+
 async function reloadClientState(): Promise<void> {
 	dismissUpdate()
 	clientPatchManifest.value = null
 	clientCheckResult.value = null
 	clientCheckProgress.value = null
 	addonCheckResult.value = null
-	wowValidation.value = null
+	fpsPatchStatus.value = null
 	if (wowPath.value) await validateWowPath()
+	else wowValidation.value = null
 	await reloadBackups()
-	fpsPatchStatus.value = await launcherApi.fpsPatch.getStatus()
+	if (legacyPatches.value && wowValidation.value?.valid) await refreshFpsStatus()
 	if (activeSection.value === 'client') await loadClientManifest()
 }
 
-function addClient(): Promise<void> {
+function openAddClient(): void {
+	error.value = ''
+	addingClient.value = true
+}
+
+function addClient(flavor: WowFlavor): Promise<void> {
 	return runAction(
 		'clients.addError',
 		async () => {
-			if (await applySettings(await launcherApi.settings.addClient())) {
+			const next = await launcherApi.settings.addClient(flavor)
+			addingClient.value = false
+			if (await applySettings(next)) {
 				notice.value = t('clients.selected', { name: activeClient.value?.name ?? '' })
 			}
 		},
@@ -373,10 +403,14 @@ function selectClient(clientId: string): Promise<void> {
 }
 
 function updateClient(input: UpdateWowClientInput): Promise<void> {
-	return runAction('clients.saveError', async () => {
-		await applySettings(await launcherApi.settings.updateClient(input))
-		notice.value = t('clients.saved')
-	})
+	return runAction(
+		'clients.saveError',
+		async () => {
+			await applySettings(await launcherApi.settings.updateClient(input))
+			notice.value = t('clients.saved')
+		},
+		clientSwitching
+	)
 }
 
 async function detectClientPatchType(clientId: string): Promise<void> {
@@ -404,6 +438,7 @@ async function removeClient(client: WowClient): Promise<void> {
 }
 
 async function loadPatchTypes(): Promise<void> {
+	if (!settings.value?.clients.some((client) => client.flavor !== 'reborn')) return
 	try {
 		patchTypes.value = (await launcherApi.client.listPatchTypes()).types
 	} catch (err) {
@@ -661,7 +696,7 @@ function launchGame(manual = false, reviewed = false): Promise<void> {
 }
 
 async function checkClient(): Promise<void> {
-	if (updating.value || clientChecking.value) return
+	if (!legacyPatches.value || updating.value || clientChecking.value) return
 	dismissUpdate()
 	error.value = ''
 	notice.value = ''
@@ -715,6 +750,7 @@ function clearClientCheckCache(): Promise<void> {
 }
 
 function loadClientManifest(): Promise<void> {
+	if (!legacyPatches.value) return Promise.resolve()
 	dismissUpdate()
 	return runAction(
 		'clientCheck.loadError',
@@ -885,10 +921,15 @@ async function refreshMiningState(): Promise<void> {
 			@open-token="tokenModalOpen = true"
 			@open-account="accountModalOpen = true"
 			@select-client="selectClient"
-			@add-client="addClient"
+			@add-client="openAddClient"
 		/>
 
-		<AppSidebar :app-info="appInfo" :active-section="activeSection" @navigate="navigate" />
+		<AppSidebar
+			:app-info="appInfo"
+			:active-section="activeSection"
+			:legacy-patches="legacyPatches"
+			@navigate="navigate"
+		/>
 
 		<section class="workspace">
 			<Transition name="section-fade" mode="out-in">
@@ -932,6 +973,7 @@ async function refreshMiningState(): Promise<void> {
 
 					<AddonsPanel
 						v-else-if="activeSection === 'addons'"
+						:key="addonListKey"
 						:addon-result="addonCheckResult"
 						:checking-external="addonChecking"
 						:settings="settings"
@@ -1009,7 +1051,7 @@ async function refreshMiningState(): Promise<void> {
 							:busy="clientBusy"
 							:error="error"
 							:notice="notice"
-							@add="addClient"
+							@add="openAddClient"
 							@select="selectClient"
 							@update="updateClient"
 							@detect="detectClientPatchType"
@@ -1063,6 +1105,7 @@ async function refreshMiningState(): Promise<void> {
 		</section>
 
 		<DashboardFooter
+			:legacy-patches="legacyPatches"
 			:play-label="playLabel"
 			:accounts-disabled="!activeClient || gameLaunching || clientSwitching"
 			@open-account="accountModalOpen = true"
@@ -1112,7 +1155,14 @@ async function refreshMiningState(): Promise<void> {
 			</section>
 		</div>
 
-		<ClientPathModal v-if="shouldShowClientPathModal" :error="error" @add="addClient" />
+		<ClientPathModal
+			v-if="firstClient || addingClient"
+			:first="firstClient"
+			:busy="clientSwitching"
+			:error="error"
+			@add="addClient"
+			@cancel="addingClient = false"
+		/>
 
 		<GitHubTokenModal
 			v-if="tokenModalOpen"

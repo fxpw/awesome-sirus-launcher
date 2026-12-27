@@ -12,9 +12,11 @@ import {
 } from '@lucide/vue'
 import { launcherReleasesUrl, type AppInfo } from '@shared/contracts'
 import { useLocale } from '@renderer/composables/useLocale'
+import { computed } from 'vue'
 
-defineProps<{
+const props = defineProps<{
 	appInfo: AppInfo | null
+	legacyPatches: boolean
 	activeSection: string
 }>()
 
@@ -34,6 +36,9 @@ const navItems = [
 	{ id: 'settings', label: 'nav.settings', icon: Settings },
 	{ id: 'thanks', label: 'nav.thanks', icon: HandHeart }
 ] as const
+const visibleItems = computed(() =>
+	navItems.filter((item) => props.legacyPatches || (item.id !== 'client' && item.id !== 'patch'))
+)
 </script>
 
 <template>
@@ -62,7 +67,7 @@ const navItems = [
 		</div>
 		<nav>
 			<button
-				v-for="item in navItems"
+				v-for="item in visibleItems"
 				:key="item.id"
 				class="nav-item"
 				:class="{ active: activeSection === item.id }"

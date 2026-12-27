@@ -3,6 +3,7 @@ import type { LauncherSettings } from '@shared/contracts'
 import BasePanel from '@renderer/components/BasePanel.vue'
 import ToggleField from '@renderer/components/ToggleField.vue'
 import { useLocale } from '@renderer/composables/useLocale'
+import { getActiveClient } from '@renderer/shared/clients'
 
 defineProps<{
 	settings: LauncherSettings
@@ -23,6 +24,7 @@ const { t } = useLocale()
 		</div>
 
 		<ToggleField
+			v-if="getActiveClient(settings)?.flavor !== 'reborn'"
 			:checked="settings.checkClientBeforeLaunch"
 			:label="t('launch.checkClient')"
 			@toggle="$emit('toggle', 'checkClientBeforeLaunch')"

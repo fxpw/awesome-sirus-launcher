@@ -8,6 +8,7 @@ import {
 	applyLauncherSettingsPatch,
 	createWowClientId,
 	defaultLauncherSettings,
+	getActiveWowFlavor,
 	normalizeLauncherSettings,
 	removeAddonSourcePath,
 	removeWowClient,
@@ -363,6 +364,25 @@ describe('launcher settings clients', () => {
 				.addonStorePath
 		).toBe(normalize(resolve('D:/dev/addons/store')))
 	})
+
+	it('reserves the Reborn store for its edition regardless of setup order', () => {
+		const addonStorePath = 'D:/addon-store'
+		const current = normalizeLauncherSettings({ addonStorePath })
+		for (const path of ['D:/addon-store-reborn', 'd:/ADDON-STORE-REBORN/InnK-Libs']) {
+			expect(() => addAddonSourcePath(current, path)).toThrow('папка хранения аддонов')
+			const withSource = normalizeLauncherSettings({ addonSourcePaths: [path] })
+			expect(() => applyLauncherSettingsPatch(withSource, { addonStorePath })).toThrow(
+				'папкой локальных аддонов'
+			)
+			const withClient = normalizeLauncherSettings({ clients: [{ id: 'existing', path }] })
+			expect(() => applyLauncherSettingsPatch(withClient, { addonStorePath })).toThrow(
+				'Папка хранения аддонов'
+			)
+			expect(() => addWowClient(current, { id: 'new', path, patchListType: '' })).toThrow(
+				'Папка хранения аддонов'
+			)
+		}
+	})
 })
 
 describe('file settings store', () => {
@@ -404,6 +424,53 @@ describe('file settings store', () => {
 })
 
 describe('settings service', () => {
+	it('persists Reborn without looking up 3.3.5 patches and keeps legacy clients separate', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-settings-reborn-'))
+		const legacy = await createClientFolder(join(root, 'Legacy'))
+		const reborn = await createClientFolder(join(root, 'Reborn'))
+		await writeFile(join(reborn, 'Wow-64-dev.exe'), '')
+		const store = createFileSettingsStore(() => root)
+		const detected: string[] = []
+		const service = createSettingsService(store, async (path) => {
+			detected.push(path)
+			return 'PTR'
+		})
+
+		await expect(service.addClient(legacy, 'reborn')).rejects.toThrow('Wow-64.exe')
+		await expect(service.addClient(reborn, '335')).rejects.toThrow('Reborn')
+		const first = await service.addClient(legacy)
+		expect(getActiveWowFlavor(first)).toBe('335')
+		const second = await service.addClient(reborn, 'reborn')
+		expect(getActiveWowFlavor(second)).toBe('reborn')
+		expect(detected).toEqual([legacy])
+		const clientId = second.activeClientId
+		await service.updateClient({ clientId, name: 'Sirus Reborn', patchListType: 'PTR' })
+		await expect(service.updateClient({ clientId, flavor: '335' })).rejects.toThrow('Reborn')
+		const saved = await store.get()
+		expect(saved.clients[1]).toMatchObject({
+			flavor: 'reborn',
+			name: 'Sirus Reborn',
+			patchListType: ''
+		})
+		expect(getActiveWowFlavor(selectWowClient(saved, first.activeClientId))).toBe('335')
+		expect(getActiveWowFlavor(await service.addClient(reborn))).toBe('reborn')
+		expect(detected).toEqual([legacy])
+	})
+
+	it('allows correcting the edition of an existing client and discards obsolete patch settings', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-settings-correct-'))
+		const path = await createClientFolder(join(root, 'Client'))
+		await writeFile(join(path, 'Wow-64.exe'), '')
+		const store = createMemorySettingsStore({
+			clients: [{ id: 'existing', path, patchListType: 'PTR' }]
+		})
+		const service = createSettingsService(store, async () => 'LIVE')
+		const result = await service.updateClient({ clientId: 'existing', flavor: 'reborn' })
+		expect(result.clients).toMatchObject([
+			{ id: 'existing', path, flavor: 'reborn', patchListType: '' }
+		])
+	})
+
 	it('adds a valid client folder with the detected patch type and selects it', async () => {
 		const root = await mkdtemp(join(tmpdir(), 'sirus-settings-add-client-'))
 		const clientPath = await createClientFolder(join(root, 'World of Warcraft Sirus'))

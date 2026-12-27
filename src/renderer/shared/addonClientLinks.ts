@@ -103,6 +103,11 @@ export function createAddonListKey(settings: LauncherSettings | null): string {
 		settings.addonLinksEnabled,
 		settings.addonStorePath,
 		settings.addonSourcePaths,
-		settings.clients.map((client) => [client.id, client.path, client.patchListType])
+		settings.clients.map((client) => [
+			client.id,
+			client.path,
+			client.flavor ?? '335',
+			client.patchListType
+		])
 	])
 }

@@ -184,6 +184,23 @@ describe('client patches core', () => {
 })
 
 describe('client patch service', () => {
+	it('blocks legacy manifests, scans, downloads and detection on Reborn before network access', async () => {
+		const root = await mkdtemp(join(tmpdir(), 'sirus-client-reborn-'))
+		const fetchCalls: string[] = []
+		const service = createClientPatchService(
+			createMemoryStore({ clients: [{ id: 'reborn', path: root, flavor: 'reborn' }] }),
+			createTypeFetchJson(fetchCalls),
+			hashTestFile,
+			async () => undefined,
+			() => root
+		)
+		await expect(service.list()).rejects.toThrow('Reborn')
+		await expect(service.check()).rejects.toThrow('Reborn')
+		await expect(service.downloadMissing()).rejects.toThrow('Reborn')
+		await expect(service.detectPatchType({ clientId: 'reborn' })).rejects.toThrow('Reborn')
+		expect(fetchCalls).toEqual([])
+	})
+
 	it('checks files by size and md5 with manifest fallback', async () => {
 		const root = await mkdtemp(join(tmpdir(), 'sirus-client-check-'))
 		const wowPath = join(root, 'wow')

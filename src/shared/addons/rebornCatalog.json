@@ -1,0 +1,19 @@
+{
+	"addons": [
+		{
+			"id": "community:innk-libs",
+			"source": "community",
+			"name": "InnK Libs",
+			"versionUrl": "https://raw.githubusercontent.com/InnK-Addons/InnK-Libs/reborn/!InnK-Libs/!InnK-Libs.toc",
+			"archiveUrl": "https://github.com/InnK-Addons/InnK-Libs/releases/download/reborn-v{version}/InnK-Libs-reborn-v{version}.zip",
+			"branch": "reborn",
+			"folders": ["!InnK-Libs"],
+			"description": "Общие библиотеки для аддонов InnK-Addons на Sirus Reborn.",
+			"githubUrl": "https://github.com/InnK-Addons/InnK-Libs",
+			"repo": "InnK-Addons/InnK-Libs",
+			"bugReportUrl": "https://discord.gg/addony-dlia-sirus-su-914079030125420565",
+			"author": "InnK-Addons",
+			"category": "Библиотеки"
+		}
+	]
+}

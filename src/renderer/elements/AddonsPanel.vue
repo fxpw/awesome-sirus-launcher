@@ -44,6 +44,7 @@ import {
 	type AddonClientsDialogMode
 } from '@renderer/shared/addonClientLinks'
 import { filterAddons, sortAddons } from '@renderer/shared/addonSort'
+import { getActiveClient, getCompatibleClients } from '@renderer/shared/clients'
 import { readLocalStorageValue, writeLocalStorageValue } from '@renderer/shared/storage'
 import { cleanIpcErrorMessage, getUserErrorMessage } from '@renderer/shared/errors'
 
@@ -95,7 +96,9 @@ const tableSearch = ref<Record<AddonCatalogSource, string>>({
 	custom: '',
 	local: ''
 })
-const installedOnlyKey = (key: AddonCatalogSource) => 'launcher.addons.installedOnly.' + key
+const reborn = computed(() => getActiveClient(props.settings)?.flavor === 'reborn')
+const installedOnlyKey = (key: AddonCatalogSource) =>
+	'launcher.addons.installedOnly.' + (reborn.value ? 'reborn.' : '') + key
 const installedOnly = ref(
 	new Set<AddonCatalogSource>(
 		(['sirus', 'community', 'custom'] as const).filter(
@@ -115,7 +118,7 @@ let loadedListKey = createAddonListKey(props.settings)
 let staleAddonResult: AddonsListResult | null | undefined
 
 const linksEnabled = computed(() => props.settings?.addonLinksEnabled === true)
-const clients = computed(() => props.settings?.clients ?? [])
+const clients = computed(() => getCompatibleClients(props.settings))
 const addonListKey = computed(() => createAddonListKey(props.settings))
 const addons = computed(() => mergeAddonLists(catalogAddons.value, checkedAddons.value))
 const { addonProgress, rows, installingId, beginInstall, finishOperation } =
@@ -190,7 +193,9 @@ const addonTables = computed(() =>
 		createAddonTable('community', t('addons.table.community')),
 		createAddonTable('custom', t('addons.table.custom')),
 		createAddonTable('local', t('addons.table.local'))
-	].filter((table) => table.key !== 'local' || table.total > 0)
+	].filter((table) =>
+		reborn.value ? table.key === 'community' : table.key !== 'local' || table.total > 0
+	)
 )
 const isChecking = computed(() => checking.value || props.checkingExternal === true)
 const isBusy = computed(() => running.value || props.checkingExternal === true)
@@ -801,7 +806,7 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 		<div class="panel-heading">
 			<div>
 				<h3>{{ t('addons.title') }}</h3>
-				<p>{{ t('addons.description') }}</p>
+				<p>{{ t(reborn ? 'addons.reborn' : 'addons.description') }}</p>
 			</div>
 			<div class="panel-heading__actions">
 				<BaseButton variant="ghost" :disabled="isBusy" @click="loadAddons">
@@ -823,10 +828,10 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 			<StatusBadge tone="neutral">{{
 				t('addons.sourceCommunity', { total: addonsBySource.community.length })
 			}}</StatusBadge>
-			<StatusBadge tone="neutral">{{
+			<StatusBadge v-if="!reborn" tone="neutral">{{
 				t('addons.sourceSirus', { total: addonsBySource.sirus.length })
 			}}</StatusBadge>
-			<StatusBadge tone="neutral">{{
+			<StatusBadge v-if="!reborn" tone="neutral">{{
 				t('addons.sourceCustom', { total: addonsBySource.custom.length })
 			}}</StatusBadge>
 			<StatusBadge v-if="addonsBySource.local.length > 0" tone="neutral">{{
@@ -914,7 +919,7 @@ function handleRowContextMenu(addonId: string, event: MouseEvent): void {
 			<p v-if="error && !hasRemoteOperationError" class="error" role="alert">{{ error }}</p>
 		</div>
 
-		<div class="addon-custom-form">
+		<div v-if="!reborn" class="addon-custom-form">
 			<TextField v-model="customName" :placeholder="t('addons.customName')" />
 			<TextField v-model="customUrl" :placeholder="t('addons.customUrl')" />
 			<BaseButton

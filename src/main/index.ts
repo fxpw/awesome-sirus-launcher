@@ -17,10 +17,11 @@ import { updateAccountConfigText } from '@core/accounts/configWtf'
 import { resolveWtfBackupsDir } from '@core/backup/wtfBackup'
 import {
 	addAddonSourcePath,
+	findWowClientByPath,
+	getActiveWowFlavor,
 	removeAddonSourcePath,
 	removeWowClient,
-	selectWowClient,
-	updateWowClient
+	selectWowClient
 } from '@core/settings/launcherSettings'
 import { createSirusApi } from '@main/accounts/sirusApi'
 import { launchPlanSchema, favoriteSchema } from '@main/accounts/accountModel'
@@ -94,6 +95,7 @@ import {
 	addonSourcePathInputSchema,
 	updateWowClientInputSchema,
 	wowClientIdInputSchema,
+	wowFlavorSchema,
 	minerPathInputSchema,
 	miningConfigInputSchema,
 	miningStateSchema,
@@ -109,7 +111,7 @@ import {
 } from '@main/ipc/schemas'
 import { createElectronSecretStore } from '@main/secrets/electronSecretStore'
 import { createFileSettingsStore } from '@main/settings/fileSettingsStore'
-import { createSettingsService } from '@main/settings/settingsService'
+import { createSettingsService, requireWowPath } from '@main/settings/settingsService'
 import type { SirusOfficialLauncherRelease } from '@core/sirus/sirusLauncherVersion'
 import { validateWowPath } from '@core/wow/wowPaths'
 
@@ -204,7 +206,7 @@ const gameLaunchService = createGameLaunchService(
 			})
 		})
 	},
-	async (wowPath, clientId, manual) => {
+	async (wowPath, clientId, manual, flavor) => {
 		try {
 			await clientRegistrationService.ensureRegistered()
 		} catch (error) {
@@ -221,7 +223,7 @@ const gameLaunchService = createGameLaunchService(
 			)
 		}
 
-		return accountService.prepare(wowPath, clientId, manual)
+		return accountService.prepare(wowPath, clientId, manual, flavor)
 	}
 )
 const appUpdateService = createAppUpdateService(
@@ -489,6 +491,14 @@ function registerIpcHandlers(): void {
 		launcherSettingsPatchSchema,
 		launcherSettingsSchema,
 		async ({ addonStorePath, ...patch }) => {
+			if (patch.wowPath) {
+				const settings = await settingsStore.get()
+				const existing = findWowClientByPath(settings, patch.wowPath)
+				requireWowPath(
+					patch.wowPath,
+					existing ? existing.flavor : getActiveWowFlavor(settings)
+				)
+			}
 			if (addonStorePath !== undefined)
 				await settingsService.setAddonStorePath(addonStorePath)
 			return settingsStore.save(patch)
@@ -508,6 +518,8 @@ function registerIpcHandlers(): void {
 			})
 
 			if (!wowPath) return settingsStore.get()
+			const existing = findWowClientByPath(settings, wowPath)
+			requireWowPath(wowPath, existing ? existing.flavor : getActiveWowFlavor(settings))
 			return settingsStore.save({ wowPath })
 		}
 	)
@@ -532,9 +544,9 @@ function registerIpcHandlers(): void {
 
 	registerIpcHandler(
 		ipcChannels.settings.addClient,
-		voidInputSchema,
+		wowFlavorSchema.optional(),
 		launcherSettingsSchema,
-		async (_input, event) => {
+		async (flavor, event) => {
 			const settings = await settingsStore.get()
 			const wowPath = await pickOpenPath(event.sender, {
 				title: 'Добавить клиент World of Warcraft Sirus',
@@ -543,7 +555,7 @@ function registerIpcHandlers(): void {
 			})
 
 			if (!wowPath) return settingsStore.get()
-			return settingsService.addClient(wowPath)
+			return settingsService.addClient(wowPath, flavor)
 		}
 	)
 
@@ -551,7 +563,7 @@ function registerIpcHandlers(): void {
 		ipcChannels.settings.updateClient,
 		updateWowClientInputSchema,
 		launcherSettingsSchema,
-		async (input) => settingsStore.update((settings) => updateWowClient(settings, input))
+		async (input) => settingsService.updateClient(input)
 	)
 
 	registerIpcHandler(
@@ -879,7 +891,10 @@ function registerIpcHandlers(): void {
 		ipcChannels.wow.validatePath,
 		wowPathInputSchema,
 		wowPathValidationSchema,
-		async (wowPath) => validateWowPath(wowPath)
+		async (wowPath) => {
+			const client = findWowClientByPath(await settingsStore.get(), wowPath)
+			return validateWowPath(wowPath, client?.flavor)
+		}
 	)
 
 	registerIpcHandler(
@@ -916,7 +931,12 @@ if (!app.requestSingleInstanceLock()) {
 
 	app.whenReady().then(() => {
 		registerIpcHandlers()
-		void sirusAddons.get()
+		void settingsStore
+			.get()
+			.then((settings) => {
+				if (getActiveWowFlavor(settings) === '335') return sirusAddons.get()
+			})
+			.catch((error) => console.warn('[addons] не удалось загрузить каталог Sirus', error))
 		createWindow()
 		void sirusLauncherVersionService.refresh().catch((error) => {
 			console.warn(

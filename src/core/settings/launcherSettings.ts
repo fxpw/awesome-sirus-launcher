@@ -3,13 +3,19 @@ import type {
 	LauncherSettings,
 	LauncherSettingsPatch,
 	UpdateWowClientInput,
-	WowClient
+	WowClient,
+	WowFlavor
 } from '@shared/contracts'
 import { normalizeClientPatchListType } from '@core/clientPatches/clientPatches'
 import { normalizeGitHubProxyUrl, validateGitHubProxySettings } from '@core/github/githubProxy'
 import { isRecord } from '@core/isRecord'
+import { resolveAddonStorePath } from '@shared/addons/storePath'
 
 export const legacyWowClientId = 'main'
+
+export function getActiveWowFlavor(settings: LauncherSettings): WowFlavor {
+	return settings.clients.find((client) => client.id === settings.activeClientId)?.flavor ?? '335'
+}
 
 const wowClientIdPattern = /^[A-Za-z0-9_-]{1,64}$/
 const wowClientNameMaxLength = 64
@@ -74,7 +80,8 @@ export function applyLauncherSettingsPatch(
 		githubProxyUrl: proxySettings.url
 	})
 	const next = clientPath ? setActiveWowClientPath(patched, clientPath) : patched
-	if (next.addonStorePath !== current.addonStorePath) assertAddonStorePath(next)
+	if (next.addonStorePath !== current.addonStorePath || next.wowPath !== current.wowPath)
+		assertAddonStorePath(next)
 
 	return next
 }
@@ -107,7 +114,7 @@ export function findWowClientByPath(
 
 export function addWowClient(
 	settings: LauncherSettings,
-	client: Pick<WowClient, 'id' | 'path' | 'patchListType'>
+	client: Pick<WowClient, 'id' | 'path' | 'patchListType' | 'flavor'>
 ): LauncherSettings {
 	const registered = findWowClientByPath(settings, client.path)
 	if (registered) return selectWowClient(settings, registered.id)
@@ -115,11 +122,13 @@ export function addWowClient(
 		throw new Error('Клиент с таким идентификатором уже добавлен')
 	}
 
-	return normalizeLauncherSettings({
+	const next = normalizeLauncherSettings({
 		...settings,
 		clients: [...settings.clients, { ...client, name: '' }],
 		activeClientId: client.id
 	})
+	assertAddonStorePath(next)
+	return next
 }
 
 export function updateWowClient(
@@ -130,6 +139,7 @@ export function updateWowClient(
 	return replaceWowClient(settings, {
 		...client,
 		name: input.name ?? client.name,
+		flavor: input.flavor ?? client.flavor,
 		patchListType: input.patchListType ?? client.patchListType
 	})
 }
@@ -161,7 +171,7 @@ export function addAddonSourcePath(
 			'Папка с аддонами не может находиться внутри папки клиента или содержать её'
 		)
 	}
-	if (settings.addonStorePath && isSameOrInsidePath(settings.addonStorePath, path)) {
+	if (addonStorePaths(settings).some((storePath) => isSameOrInsidePath(storePath, path))) {
 		throw new Error('Эта папка уже выбрана как папка хранения аддонов или находится внутри неё')
 	}
 
@@ -200,15 +210,25 @@ function setActiveWowClientPath(settings: LauncherSettings, clientPath: string):
 	})
 }
 
+function addonStorePaths(settings: LauncherSettings): string[] {
+	const base = settings.addonStorePath
+	return base ? [base, resolveAddonStorePath(base, 'reborn')] : []
+}
+
 function assertAddonStorePath(settings: LauncherSettings): void {
-	const storePath = settings.addonStorePath
-	if (!storePath) return
-	if (settings.clients.some((client) => pathsOverlap(client.path, storePath))) {
+	const stores = addonStorePaths(settings)
+	if (
+		settings.clients.some((client) => stores.some((store) => pathsOverlap(client.path, store)))
+	) {
 		throw new Error(
 			'Папка хранения аддонов не может совпадать с папкой клиента, находиться внутри неё или содержать её'
 		)
 	}
-	if (settings.addonSourcePaths.some((path) => isSameOrInsidePath(storePath, path))) {
+	if (
+		settings.addonSourcePaths.some((path) =>
+			stores.some((store) => isSameOrInsidePath(store, path))
+		)
+	) {
 		throw new Error(
 			'Папка хранения аддонов не может совпадать с папкой локальных аддонов или содержать её'
 		)
@@ -253,7 +273,9 @@ function normalizeWowClient(value: unknown): WowClient | undefined {
 		id,
 		name: normalizeWowClientName(value.name, path),
 		path,
-		patchListType: normalizeClientPatchListType(value.patchListType)
+		...(value.flavor === 'reborn' || value.flavor === '335' ? { flavor: value.flavor } : {}),
+		patchListType:
+			value.flavor === 'reborn' ? '' : normalizeClientPatchListType(value.patchListType)
 	}
 }
 
