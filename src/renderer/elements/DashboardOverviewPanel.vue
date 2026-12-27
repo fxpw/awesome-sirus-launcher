@@ -318,6 +318,20 @@ function appUpdateLabel(): string {
 			</template>
 		</div>
 
+		<div v-else-if="client?.flavor === 'reborn'" class="info-tile">
+			<span class="tile-label">
+				<SearchCheck :size="14" aria-hidden="true" />
+				{{ t('dashboard.tile.clientCheck') }}
+			</span>
+			<strong>{{ t('reborn.title') }}</strong>
+			<div class="tile-actions">
+				<BaseButton :disabled="clientSwitchDisabled" @click="$emit('details')">
+					<SearchCheck :size="15" />
+					{{ t('reborn.manage') }}
+				</BaseButton>
+			</div>
+		</div>
+
 		<div class="info-tile">
 			<span class="tile-label">
 				<Archive :size="14" aria-hidden="true" />

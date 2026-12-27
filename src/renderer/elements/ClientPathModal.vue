@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { FolderOpen } from '@lucide/vue'
+import { Download, FolderOpen } from '@lucide/vue'
 import { ref } from 'vue'
 import type { WowFlavor } from '@shared/contracts'
 import BaseButton from '@renderer/components/BaseButton.vue'
@@ -13,6 +13,7 @@ defineProps<{
 
 defineEmits<{
 	add: [flavor: WowFlavor]
+	downloadReborn: []
 	cancel: []
 }>()
 
@@ -50,7 +51,7 @@ const flavor = ref<WowFlavor>('335')
 				</select>
 			</label>
 
-			<div class="modal-actions">
+			<div class="modal-actions client-path-actions">
 				<BaseButton
 					v-if="!first"
 					variant="secondary"
@@ -58,6 +59,10 @@ const flavor = ref<WowFlavor>('335')
 					@click="$emit('cancel')"
 				>
 					{{ t('clientPathModal.cancel') }}
+				</BaseButton>
+				<BaseButton variant="secondary" :disabled="busy" @click="$emit('downloadReborn')">
+					<Download :size="16" />
+					{{ t('reborn.download') }}
 				</BaseButton>
 				<BaseButton :disabled="busy" @click="$emit('add', flavor)">
 					<FolderOpen :size="16" />
@@ -69,3 +74,9 @@ const flavor = ref<WowFlavor>('335')
 		</section>
 	</div>
 </template>
+
+<style scoped>
+.client-path-actions {
+	flex-wrap: wrap;
+}
+</style>

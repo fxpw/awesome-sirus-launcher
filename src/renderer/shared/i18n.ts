@@ -69,12 +69,51 @@ export const messages = {
 		'clientPathModal.description':
 			'Выбери папку 3.3.5 с run.exe и каталогами Data, Interface и WTF.',
 		'clientPathModal.reborn':
-			'Выбери папку Reborn с Wow-64.exe или Wow-64-dev.exe и каталогами Data, Interface и WTF.',
+			'Выбери папку Reborn с Reborn.exe, Wow-64.exe или Wow-64-dev.exe и каталогами Data, Interface и WTF.',
 		'clientPathModal.cancel': 'Отмена',
 		'addons.reborn':
 			'Каталог Reborn включает предварительные версии аддонов независимо от настроек обновления лаунчера.',
 		'addonLinks.reborn': 'Для Reborn лаунчер использует отдельную папку {path}.',
 		'clientPathModal.add': 'Выбрать папку клиента',
+		'reborn.title': 'Sirus Reborn',
+		'reborn.download': 'Скачать Reborn',
+		'reborn.manage': 'Проверка и обновление',
+		'reborn.hint':
+			'Выбери пустую папку для установки или папку Reborn, чтобы обновить игру или продолжить загрузку.',
+		'reborn.checkHint':
+			'Проверка покажет недостающие и устаревшие файлы. Она ничего не меняет на диске.',
+		'reborn.folder': 'Папка Reborn',
+		'reborn.empty': 'Папка не выбрана',
+		'reborn.choose': 'Выбрать папку',
+		'reborn.install': 'Установить или обновить',
+		'reborn.update': 'Обновить клиент',
+		'reborn.resume': 'Продолжить загрузку',
+		'reborn.p2p':
+			'Полная загрузка занимает около 41 ГиБ. Торрент может раздавать части пакета другим участникам P2P.',
+		'reborn.confirm':
+			'Установить или обновить Sirus Reborn в папке\n{folder}\n\nИзменённые игровые файлы будут заменены. Полная загрузка занимает около 41 ГиБ. При скачивании через торрент возможна раздача данных другим участникам P2P.\n\nРазрешить P2P и продолжить?',
+		'reborn.phase.checking': 'Проверяем файлы Reborn',
+		'reborn.phase.downloading': 'Скачиваем пакет Reborn',
+		'reborn.phase.verifying': 'Проверяем загруженные данные',
+		'reborn.phase.binaries': 'Обновляем файлы запуска',
+		'reborn.checkBinaries': 'Проверяем файлы запуска',
+		'reborn.official': 'Скачать официальный Sirus Launcher',
+		'reborn.phase.casc': 'Обновляем игровые данные CASC',
+		'reborn.phase.installing': 'Устанавливаем Reborn',
+		'reborn.paused': 'Загрузка остановлена. Продолжить можно в этой же папке.',
+		'reborn.toolsMissing': 'Нужны утилиты Sirus Launcher',
+		'reborn.toolsHint':
+			'Выбери папку установленного официального Sirus Launcher с утилитами торрента и CASC. Лаунчер повторит операцию.',
+		'reborn.chooseTools': 'Указать папку Sirus Launcher',
+		'reborn.checked': 'Проблем не найдено',
+		'reborn.partialCheck':
+			'Для этой базы проверены структура архивов, индекс CASC и файлы запуска. Контрольные суммы базовых архивов недоступны.',
+		'reborn.ready': 'Клиент Reborn готов',
+		'reborn.needed': 'Требуют обновления или загрузки — {count}',
+		'reborn.problems': 'Что нужно скачать или исправить',
+		'reborn.updated': 'Обновлено — {count}',
+		'reborn.sequence': 'Версия данных Reborn {sequence}',
+		'reborn.error': 'Не удалось завершить операцию с Reborn',
 		'addons.title': 'Аддоны',
 		'addons.description':
 			'Аддоны для 3.3.5 от сообщества и Sirus. Свои аддоны можно добавить по ссылке на GitHub.',
@@ -684,12 +723,51 @@ export const messages = {
 		'clientPathModal.description':
 			'Choose the 3.3.5 folder containing run.exe, Data, Interface and WTF.',
 		'clientPathModal.reborn':
-			'Choose the Reborn folder containing Wow-64.exe or Wow-64-dev.exe, Data, Interface and WTF.',
+			'Choose the Reborn folder containing Reborn.exe, Wow-64.exe or Wow-64-dev.exe, along with Data, Interface and WTF.',
 		'clientPathModal.cancel': 'Cancel',
 		'addons.reborn':
 			'The Reborn catalog includes addon pre-releases regardless of the launcher’s update settings.',
 		'addonLinks.reborn': 'The launcher stores Reborn addons in a separate folder at {path}.',
 		'clientPathModal.add': 'Choose client folder',
+		'reborn.title': 'Sirus Reborn',
+		'reborn.download': 'Download Reborn',
+		'reborn.manage': 'Check and update',
+		'reborn.hint':
+			'Choose an empty folder for a new installation or a Reborn folder to update or resume the download.',
+		'reborn.checkHint':
+			'Check for missing or outdated files without changing anything on disk.',
+		'reborn.folder': 'Reborn folder',
+		'reborn.empty': 'No folder selected',
+		'reborn.choose': 'Choose folder',
+		'reborn.install': 'Install or update',
+		'reborn.update': 'Update client',
+		'reborn.resume': 'Resume download',
+		'reborn.p2p':
+			'A full download is about 41 GiB. The torrent may share parts of the package with other P2P users.',
+		'reborn.confirm':
+			'Install or update Sirus Reborn in\n{folder}\n\nModified game files will be replaced. A full download is about 41 GiB. The torrent may share data with other P2P users during the download.\n\nAllow P2P and continue?',
+		'reborn.phase.checking': 'Checking Reborn files',
+		'reborn.phase.downloading': 'Downloading Reborn',
+		'reborn.phase.verifying': 'Verifying downloaded data',
+		'reborn.phase.binaries': 'Updating game executables',
+		'reborn.checkBinaries': 'Checking game executables',
+		'reborn.official': 'Download the official Sirus Launcher',
+		'reborn.phase.casc': 'Updating CASC game data',
+		'reborn.phase.installing': 'Installing Reborn',
+		'reborn.paused': 'Download stopped. Select the same folder to resume.',
+		'reborn.toolsMissing': 'Sirus Launcher tools required',
+		'reborn.toolsHint':
+			'Choose the official Sirus Launcher installation folder containing the torrent and CASC tools. The launcher will retry the operation.',
+		'reborn.chooseTools': 'Choose Sirus Launcher folder',
+		'reborn.checked': 'No issues found',
+		'reborn.partialCheck':
+			'The archive structure, CASC index and game executables were checked. Checksums are unavailable for this version of the base archives.',
+		'reborn.ready': 'Reborn is ready',
+		'reborn.needed': '{count} items need an update or download',
+		'reborn.problems': 'Files to download or repair',
+		'reborn.updated': '{count} items updated',
+		'reborn.sequence': 'Reborn data version {sequence}',
+		'reborn.error': 'Could not complete the Reborn operation',
 		'addons.title': 'Addons',
 		'addons.description':
 			'Community and Sirus addons for 3.3.5. You can add your own addons with a GitHub link.',

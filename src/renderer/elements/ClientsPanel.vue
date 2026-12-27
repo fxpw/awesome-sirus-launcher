@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
-import { FolderOpen, Plus, Trash2 } from '@lucide/vue'
+import { Download, FolderOpen, Plus, Trash2 } from '@lucide/vue'
 import type {
 	ClientPatchListType,
 	LauncherSettings,
@@ -26,6 +26,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
 	add: []
+	downloadReborn: []
 	select: [clientId: string]
 	update: [input: UpdateWowClientInput]
 	detect: [clientId: string]
@@ -71,6 +72,10 @@ function patchTypeName(type: string): string {
 				<p>{{ t('clients.description') }}</p>
 			</div>
 			<div class="panel-heading__actions">
+				<BaseButton variant="secondary" :disabled="busy" @click="emit('downloadReborn')">
+					<Download :size="16" />
+					{{ t('reborn.download') }}
+				</BaseButton>
 				<BaseButton :disabled="busy" @click="emit('add')">
 					<Plus :size="16" />
 					{{ t('clients.add') }}

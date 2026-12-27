@@ -36,7 +36,11 @@ describe('game launch service', () => {
 		await service.launch()
 		await writeFile(join(wowPath, 'Wow-64.exe'), '')
 		await service.launch()
-		expect(launched).toEqual([join(wowPath, 'Wow-64-dev.exe'), join(wowPath, 'Wow-64.exe')])
+		await writeFile(join(wowPath, 'Reborn.exe'), '')
+		await service.launch()
+		expect(launched).toEqual(
+			['Wow-64-dev.exe', 'Wow-64.exe', 'Reborn.exe'].map((name) => join(wowPath, name))
+		)
 	})
 
 	it('launches validated run.exe from the selected wow path', async () => {

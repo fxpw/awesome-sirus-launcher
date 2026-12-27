@@ -22,6 +22,7 @@
 		"src/preload/**/*.ts",
 		"src/core/**/*.ts",
 		"src/renderer/composables/useAddonProgress.ts",
+		"src/renderer/composables/useReborn.ts",
 		"src/renderer/shared/**/*.ts",
 		"src/shared/**/*.ts",
 		"tests/**/*.ts"
